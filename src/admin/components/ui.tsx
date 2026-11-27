@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Loader } from '@cloudflare/kumo/components/loader';
-import { WarningCircle } from '@phosphor-icons/react';
+import { AlertIcon } from './icons';
 import { errorMessage } from './format';
 
 /** Page title block (large title, one-line description, up to two actions). No icons: see DESIGN.md. */
@@ -80,10 +80,10 @@ export function ErrorState({ error, retry }: { error: unknown; retry?: () => voi
   return (
     <Banner
       variant="error"
-      icon={<WarningCircle weight="fill" />}
+      icon={<AlertIcon size={16} />}
       title="Couldn't load this page"
       description={errorMessage(error)}
-      action={retry ? <Button size="sm" onClick={retry}>Try again</Button> : undefined}
+      action={retry ? <Button onClick={retry}>Try again</Button> : undefined}
     />
   );
 }

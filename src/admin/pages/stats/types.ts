@@ -24,7 +24,6 @@ export interface BreakdownRow {
   unique_ips: number;
   share: number;
   slot?: number;
-  flag?: string;
   country?: string;
   slug?: string | null;
   guid?: string;
@@ -61,7 +60,6 @@ export interface StatsEvent {
   device_name: string;
   country: string;
   country_name: string;
-  flag: string;
   region: string;
   city: string;
   as_org: string;
@@ -104,7 +102,6 @@ export interface ExplainRow {
   typical: number;
   excess: number;
   slug?: string | null;
-  flag?: string;
   slot?: number;
 }
 
@@ -236,7 +233,6 @@ export interface RecentListen {
   episode_slug: string | null;
   country: string;
   country_code: string;
-  country_flag: string;
   city: string;
   platform: string;
   platform_key: string;

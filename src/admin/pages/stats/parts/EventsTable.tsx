@@ -1,17 +1,19 @@
-/** Individual download rows (explorer for short periods, download log). */
+/** Individual download rows (explorer for short periods, download log). Click a row's chevron for the raw details. */
 import { Fragment, useState } from 'react';
-import { Table } from '@cloudflare/kumo/components/table';
-import { CaretDown, CaretRight } from '@phosphor-icons/react';
+import { ChevronDownIcon } from '@primer/octicons-react';
+import { ChevronRightIcon } from '../../../components/icons';
 import { Link } from '../../../lib/router';
 import { dateTime, timeOfDay } from '../../../components/charts';
 import type { StatsEvent } from '../types';
-import { CategoryBadge, Flag } from './common';
+import { CategoryBadge, place, T } from './common';
 
 function mb(range: string): string {
   const m = /^(\d+)-(\d+)\/(\d+)$/.exec(range);
   if (!m) return '';
   const [s, e, t] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const f = (v: number) => (v / 1048576).toFixed(1);
+  const len = e + 1 - s;
+  if (len < 1048576) return `${len < 1024 ? `${len} bytes` : `${Math.round(len / 1024)} KB`} of ${f(t)} MB`;
   return `${f(s)}–${f(e + 1)} of ${f(t)} MB`;
 }
 
@@ -30,131 +32,146 @@ export function EventsTable({
   onListener?: (listener: string) => void;
 }) {
   const [open, setOpen] = useState<number | null>(null);
-  if (!events.length) return <p className="py-8 text-center text-sm text-kumo-subtle">Nothing to show.</p>;
+  if (!events.length) return <p className="px-5 pb-6 text-sm text-kumo-subtle sm:px-6">No requests match these filters.</p>;
+  const cols = showCategory ? 7 : 6;
   return (
     <div className="overflow-x-auto">
-      <Table>
-        <Table.Header>
-          <Table.Row>
-            <Table.Head className="w-6"><span className="sr-only">Details</span></Table.Head>
-            <Table.Head className="whitespace-nowrap">Time</Table.Head>
-            {showCategory && <Table.Head className="whitespace-nowrap">Counted as</Table.Head>}
-            <Table.Head>Episode</Table.Head>
-            <Table.Head>App</Table.Head>
-            <Table.Head>Where</Table.Head>
-            <Table.Head>Listener</Table.Head>
-            <Table.Head className="text-right">Requested</Table.Head>
-          </Table.Row>
-        </Table.Header>
-        <Table.Body>
+      <table className={T.table}>
+        <thead>
+          <tr>
+            <th className={T.th}>Time</th>
+            {showCategory && <th className={T.th}>Counted as</th>}
+            <th className={T.th}>Episode</th>
+            <th className={T.th}>App</th>
+            <th className={T.th}>Where</th>
+            <th className={T.th}>Listener</th>
+            <th className={`${T.thNum} w-10`}>
+              <span className="sr-only">Details</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
           {events.map((e) => {
             const isOpen = open === e.id;
             const yt = e.source === 'youtube';
+            const device = [e.device_name, e.device].find((x) => x && x !== 'unknown' && x !== 'Unknown');
             return (
               <Fragment key={e.id}>
-                <Table.Row>
-                  <Table.Cell>
-                    <button type="button" className="text-kumo-subtle hover:text-kumo-default" aria-expanded={isOpen} aria-label={isOpen ? 'Hide details' : 'Show details'} onClick={() => setOpen(isOpen ? null : e.id)}>
-                      {isOpen ? <CaretDown size={14} /> : <CaretRight size={14} />}
-                    </button>
-                  </Table.Cell>
-                  <Table.Cell className="whitespace-nowrap tabular-nums" title={yt ? 'YouTube views have no real time of day' : undefined}>
+                <tr className={`${T.tr} ${isOpen ? 'bg-kumo-tint' : 'hover:bg-kumo-tint/60'}`}>
+                  <td className={`${T.td} whitespace-nowrap text-kumo-subtle tabular-nums`} title={yt ? 'YouTube views have no real time of day' : undefined}>
                     {yt ? e.date : showDate ? dateTime(e.time, timezone) : timeOfDay(e.time, timezone)}
-                  </Table.Cell>
+                  </td>
                   {showCategory && (
-                    <Table.Cell>
+                    <td className={T.td}>
                       <CategoryBadge category={e.category} title={e.bot_name || undefined} />
-                    </Table.Cell>
+                    </td>
                   )}
-                  <Table.Cell className="max-w-[16rem]">
+                  <td className={`${T.td} max-w-[16rem]`}>
                     {e.slug ? (
-                      <Link href={`/admin/stats/episodes/${encodeURIComponent(e.slug)}`} className="block truncate hover:underline" title={e.episode}>
+                      <Link href={`/admin/stats/episodes/${encodeURIComponent(e.slug)}`} className="block truncate font-medium text-kumo-strong hover:underline" title={e.episode}>
                         {e.episode}
                       </Link>
                     ) : (
-                      <span className="block truncate text-kumo-subtle" title={e.file}>{e.file || 'Not an episode'}</span>
+                      <span className="block truncate text-kumo-subtle" title={e.file}>
+                        {e.file || 'Not an episode'}
+                      </span>
                     )}
-                  </Table.Cell>
-                  <Table.Cell className="max-w-[12rem]">
+                  </td>
+                  <td className={`${T.td} max-w-[12rem]`}>
                     <span className="block truncate" title={e.user_agent}>
                       {yt ? `YouTube${e.views > 1 ? ` (${e.views} views)` : ''}` : e.category === 'bot' && e.bot_name ? e.bot_name : e.platform}
                     </span>
-                    {!yt && <span className="block truncate text-xs text-kumo-subtle">{[e.device, e.device_name].filter((x) => x && x !== 'unknown' && x !== 'Unknown').join(' · ')}</span>}
-                  </Table.Cell>
-                  <Table.Cell className="max-w-[12rem] whitespace-nowrap">
-                    <span className="flex items-center gap-1.5 truncate">
-                      <Flag flag={e.flag} code={e.country} />
-                      <span className="truncate">{e.city || e.country_name || 'Unknown'}</span>
-                    </span>
-                  </Table.Cell>
-                  <Table.Cell className="whitespace-nowrap font-mono text-xs">
+                    {!yt && device && <span className="block truncate text-kumo-subtle">{device}</span>}
+                  </td>
+                  <td className={`${T.td} max-w-[12rem]`}>
+                    <span className="block truncate">{place(e.city, e.country_name, e.country)}</span>
+                  </td>
+                  <td className={`${T.td} font-mono text-xs whitespace-nowrap`}>
                     {yt ? (
-                      '–'
+                      <span className="text-kumo-subtle">–</span>
                     ) : onListener && e.listener ? (
-                      <button type="button" className="hover:underline" title="Show this listener's requests" onClick={() => onListener(e.listener)}>
+                      <button type="button" className="text-kumo-link hover:underline" title="Show only this listener's requests" onClick={() => onListener(e.listener)}>
                         {e.ip || e.listener}
                       </button>
                     ) : (
                       e.ip || e.listener
                     )}
-                  </Table.Cell>
-                  <Table.Cell className="whitespace-nowrap text-right text-xs tabular-nums text-kumo-subtle">
-                    {yt ? '' : e.complete ? 'Whole file' : mb(e.range)}
-                  </Table.Cell>
-                </Table.Row>
+                  </td>
+                  <td className={`${T.tdNum} py-1`}>
+                    <button
+                      type="button"
+                      className="inline-flex size-8 items-center justify-center rounded-lg text-kumo-subtle hover:bg-kumo-tint hover:text-kumo-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-focus"
+                      aria-expanded={isOpen}
+                      aria-label={isOpen ? 'Hide details' : 'Show details'}
+                      title={isOpen ? 'Hide details' : 'Show details'}
+                      onClick={() => setOpen(isOpen ? null : e.id)}
+                    >
+                      {isOpen ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
+                    </button>
+                  </td>
+                </tr>
                 {isOpen && (
-                  <Table.Row>
-                    <Table.Cell />
-                    <Table.Cell className="whitespace-normal" colSpan={showCategory ? 7 : 6}>
-                      <dl className="grid grid-cols-1 gap-x-6 gap-y-1 py-1 text-xs sm:grid-cols-[8rem_1fr]">
-                        <dt className="text-kumo-subtle">Time</dt>
-                        <dd>{dateTime(e.time, timezone)} ({e.time})</dd>
-                        <dt className="text-kumo-subtle">User agent</dt>
-                        <dd className="break-all font-mono">{e.user_agent || '(none)'}</dd>
-                        {e.referrer && (
-                          <>
-                            <dt className="text-kumo-subtle">Referrer</dt>
-                            <dd className="break-all">{e.referrer}</dd>
-                          </>
-                        )}
-                        <dt className="text-kumo-subtle">Location</dt>
-                        <dd>{[e.city, e.region, e.country_name].filter(Boolean).join(', ') || 'Unknown'}</dd>
-                        {e.as_org && (
-                          <>
-                            <dt className="text-kumo-subtle">Network</dt>
-                            <dd>
-                              {e.as_org}
-                              {e.asn ? ` (AS${e.asn})` : ''}
-                            </dd>
-                          </>
-                        )}
-                        {e.range && (
-                          <>
-                            <dt className="text-kumo-subtle">Bytes</dt>
-                            <dd className="tabular-nums">{e.range}</dd>
-                          </>
-                        )}
-                        {e.file && (
-                          <>
-                            <dt className="text-kumo-subtle">File</dt>
-                            <dd className="break-all">{e.file}</dd>
-                          </>
-                        )}
-                        {e.bot_name && (
-                          <>
-                            <dt className="text-kumo-subtle">Why not counted</dt>
-                            <dd>{e.bot_name}</dd>
-                          </>
-                        )}
-                      </dl>
-                    </Table.Cell>
-                  </Table.Row>
+                  <tr className="bg-kumo-tint">
+                    <td className={`${T.td} pt-0 whitespace-normal`} colSpan={cols}>
+                      <div className="w-0 min-w-full">
+                        <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg bg-kumo-base p-4 text-sm ring ring-kumo-line sm:grid-cols-[9rem_minmax(0,1fr)]">
+                          <dt className="text-kumo-subtle">Time</dt>
+                          <dd className="tabular-nums">
+                            {dateTime(e.time, timezone)} <span className="text-kumo-subtle">({e.time})</span>
+                          </dd>
+                          {!yt && (
+                            <>
+                              <dt className="text-kumo-subtle">Requested</dt>
+                              <dd>{e.complete ? 'The whole file' : mb(e.range) || '–'}</dd>
+                            </>
+                          )}
+                          <dt className="text-kumo-subtle">User agent</dt>
+                          <dd className="font-mono text-xs break-all">{e.user_agent || '(none)'}</dd>
+                          {e.referrer && (
+                            <>
+                              <dt className="text-kumo-subtle">Referrer</dt>
+                              <dd className="break-all">{e.referrer}</dd>
+                            </>
+                          )}
+                          <dt className="text-kumo-subtle">Location</dt>
+                          <dd>{[e.city, e.region, e.country_name].filter(Boolean).join(', ') || 'Unknown'}</dd>
+                          {e.as_org && (
+                            <>
+                              <dt className="text-kumo-subtle">Network</dt>
+                              <dd>
+                                {e.as_org}
+                                {e.asn ? ` (AS${e.asn})` : ''}
+                              </dd>
+                            </>
+                          )}
+                          {e.range && (
+                            <>
+                              <dt className="text-kumo-subtle">Bytes</dt>
+                              <dd className="tabular-nums">{e.range}</dd>
+                            </>
+                          )}
+                          {e.file && (
+                            <>
+                              <dt className="text-kumo-subtle">File</dt>
+                              <dd className="break-all">{e.file}</dd>
+                            </>
+                          )}
+                          {e.bot_name && (
+                            <>
+                              <dt className="text-kumo-subtle">Why not counted</dt>
+                              <dd>{e.bot_name}</dd>
+                            </>
+                          )}
+                        </dl>
+                      </div>
+                    </td>
+                  </tr>
                 )}
               </Fragment>
             );
           })}
-        </Table.Body>
-      </Table>
+        </tbody>
+      </table>
     </div>
   );
 }

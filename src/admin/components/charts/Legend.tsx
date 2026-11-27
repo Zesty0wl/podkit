@@ -8,16 +8,16 @@ export interface LegendItem {
 /** Compact chart legend (colour follows the series). */
 export function Legend({ items }: { items: LegendItem[] }) {
   return (
-    <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-kumo-subtle">
+    <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-kumo-subtle">
       {items.map((i) => (
-        <li key={i.label} className="flex items-center gap-1.5">
+        <li key={i.label} className="flex min-w-0 items-center gap-2">
           {i.kind === 'line' || i.kind === 'dashed' ? (
-            <span className="inline-block w-4 border-t-2" style={{ borderColor: i.color, borderTopStyle: i.kind === 'dashed' ? 'dashed' : 'solid' }} aria-hidden="true" />
+            <span className="inline-block w-4 shrink-0 border-t-2" style={{ borderColor: i.color, borderTopStyle: i.kind === 'dashed' ? 'dashed' : 'solid' }} aria-hidden="true" />
           ) : (
-            <span className={`inline-block ${i.kind === 'band' ? 'h-2.5 w-4 rounded-sm opacity-60' : 'size-2.5 rounded-sm'}`} style={{ background: i.color }} aria-hidden="true" />
+            <span className={`inline-block shrink-0 ${i.kind === 'band' ? 'h-2.5 w-4 rounded-sm opacity-60' : 'size-2.5 rounded-sm'}`} style={{ background: i.color }} aria-hidden="true" />
           )}
-          <span>{i.label}</span>
-          {i.value && <span className="font-medium tabular-nums text-kumo-default">{i.value}</span>}
+          <span className="truncate">{i.label}</span>
+          {i.value && <span className="font-medium text-kumo-default tabular-nums">{i.value}</span>}
         </li>
       ))}
     </ul>

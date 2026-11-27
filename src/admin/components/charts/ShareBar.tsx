@@ -9,46 +9,43 @@ export interface ShareSegment {
   change?: number | null;
 }
 
-/** One stacked bar of shares plus a legend table (label, value, share, optional change). */
+/** One stacked bar of shares plus a legend list (label, value, share, optional change). */
 export function ShareBar({ segments, legend = true, onSelect, footer }: { segments: ShareSegment[]; legend?: boolean; onSelect?: (key: string) => void; footer?: ReactNode }) {
   const total = segments.reduce((a, s) => a + s.value, 0) || 1;
   const visible = segments.filter((s) => s.value > 0);
   return (
     <div>
-      <div className="flex h-3 w-full overflow-hidden rounded-full bg-kumo-tint" role="img" aria-label={visible.map((s) => `${s.label} ${Math.round((s.value / total) * 100)}%`).join(', ')}>
+      <div className="flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full" role="img" aria-label={visible.map((s) => `${s.label} ${Math.round((s.value / total) * 100)}%`).join(', ')}>
         {visible.map((s) => (
-          <span key={s.key} className="h-full first:rounded-l-full last:rounded-r-full" style={{ width: `${(s.value / total) * 100}%`, background: s.color }} title={`${s.label}: ${s.value.toLocaleString('en-GB')}`} />
+          <span key={s.key} className="h-full" style={{ width: `${(s.value / total) * 100}%`, background: s.color }} title={`${s.label}: ${s.value.toLocaleString('en-GB')}`} />
         ))}
       </div>
       {legend && (
-        <table className="mt-3 w-full text-sm">
-          <tbody>
-            {segments.map((s) => (
-              <tr key={s.key} className="border-t border-kumo-line/60 first:border-t-0">
-                <td className="py-1.5 pr-2">
-                  {onSelect ? (
-                    <button type="button" className="flex items-center gap-2 text-left text-kumo-default hover:underline" onClick={() => onSelect(s.key)}>
-                      <span className="size-2.5 shrink-0 rounded-sm" style={{ background: s.color }} aria-hidden="true" />
-                      {s.label}
-                    </button>
-                  ) : (
-                    <span className="flex items-center gap-2 text-kumo-default">
-                      <span className="size-2.5 shrink-0 rounded-sm" style={{ background: s.color }} aria-hidden="true" />
-                      {s.label}
-                    </span>
-                  )}
-                </td>
-                <td className="py-1.5 text-right font-medium tabular-nums text-kumo-default">{s.value.toLocaleString('en-GB')}</td>
-                <td className="w-14 py-1.5 text-right text-xs tabular-nums text-kumo-subtle">{((s.value / total) * 100).toFixed(1)}%</td>
-                {s.change !== undefined && (
-                  <td className="w-20 py-1.5 text-right">
-                    <Delta value={s.change} suffix="" />
-                  </td>
+        <ul className="-mx-2 mt-3 flex flex-col">
+          {segments.map((s) => {
+            const row = (
+              <>
+                <span className="size-2 shrink-0 rounded-full" style={{ background: s.color }} aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{s.label}</span>
+                <span className="font-medium text-kumo-strong tabular-nums">{s.value.toLocaleString('en-GB')}</span>
+                <span className="w-12 text-right text-kumo-subtle tabular-nums">{((s.value / total) * 100).toFixed(1)}%</span>
+                {s.change !== undefined && <Delta value={s.change} suffix="" className="w-14 text-right" />}
+              </>
+            );
+            const cls = 'flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm text-kumo-default';
+            return (
+              <li key={s.key}>
+                {onSelect ? (
+                  <button type="button" className={`${cls} transition-colors hover:bg-kumo-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kumo-focus`} onClick={() => onSelect(s.key)}>
+                    {row}
+                  </button>
+                ) : (
+                  <div className={cls}>{row}</div>
                 )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+              </li>
+            );
+          })}
+        </ul>
       )}
       {footer}
     </div>

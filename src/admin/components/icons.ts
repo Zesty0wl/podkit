@@ -10,6 +10,8 @@ export {
   BroadcastIcon,
   BrowserIcon,
   CheckIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   CommentDiscussionIcon,
   CopyIcon,

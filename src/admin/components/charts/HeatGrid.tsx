@@ -14,22 +14,22 @@ export function HeatGrid({ days, grid, max, valueLabel = 'downloads' }: { days: 
   })();
   return (
     <figure className="w-full overflow-x-auto">
-      <div className="grid min-w-[520px] gap-[3px]" style={{ gridTemplateColumns: `2.5rem repeat(24, minmax(0, 1fr))` }}>
+      <div className="grid min-w-[520px] gap-[3px]" style={{ gridTemplateColumns: `3rem repeat(24, minmax(0, 1fr))` }}>
         <span />
         {Array.from({ length: 24 }, (_, h) => (
-          <span key={h} className="text-center text-[10px] tabular-nums text-kumo-subtle">
+          <span key={h} className="text-center text-xs tabular-nums text-kumo-subtle">
             {h % 3 === 0 ? String(h).padStart(2, '0') : ''}
           </span>
         ))}
         {grid.map((row, d) => (
           <div key={d} className="contents">
-            <span className="pr-1 text-right text-xs leading-5 text-kumo-subtle">{days[d]}</span>
+            <span className="pr-2 text-right text-sm leading-6 text-kumo-subtle">{days[d]}</span>
             {row.map((v, h) => {
               const t = max ? v / max : 0;
               return (
                 <span
                   key={h}
-                  className="h-5 rounded-[3px] ring-kumo-line"
+                  className="h-6 rounded-[4px]"
                   style={{ background: v ? `rgba(${r},${g},${b},${0.12 + 0.88 * t})` : dark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.035)' }}
                   title={`${days[d]} ${String(h).padStart(2, '0')}:00 – ${v.toLocaleString('en-GB')} ${valueLabel}`}
                 />
@@ -38,8 +38,8 @@ export function HeatGrid({ days, grid, max, valueLabel = 'downloads' }: { days: 
           </div>
         ))}
       </div>
-      <figcaption className="mt-2 text-xs text-kumo-subtle">
-        {peak.v > 0 ? `Busiest: ${days[peak.d]} ${String(peak.h).padStart(2, '0')}:00 (${peak.v.toLocaleString('en-GB')} ${valueLabel}).` : 'No downloads in this period.'}
+      <figcaption className="mt-3 text-sm text-kumo-subtle">
+        {peak.v > 0 ? `Busiest hour: ${days[peak.d]} ${String(peak.h).padStart(2, '0')}:00, with ${peak.v.toLocaleString('en-GB')} ${valueLabel}.` : 'No downloads in this period.'}
       </figcaption>
     </figure>
   );

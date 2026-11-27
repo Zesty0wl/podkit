@@ -44,13 +44,20 @@ export function timeOfDay(iso: string | null | undefined, timeZone?: string): st
   return d.toLocaleTimeString('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+const rtf = new Intl.RelativeTimeFormat('en-GB', { numeric: 'auto' });
+
+/** "just now", "24 minutes ago", "3 hours ago", "5 days ago"; an absolute date beyond two weeks. */
 export function ago(iso: string | null | undefined): string {
   if (!iso) return '';
-  const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return `${Math.floor(s / 86400)} d ago`;
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return '';
+  const s = (t - Date.now()) / 1000;
+  const abs = Math.abs(s);
+  if (abs < 60) return 'just now';
+  if (abs < 3600) return rtf.format(Math.round(s / 60), 'minute');
+  if (abs < 86400) return rtf.format(Math.round(s / 3600), 'hour');
+  if (abs < 86400 * 14) return rtf.format(Math.round(s / 86400), 'day');
+  return day(iso, new Date(iso).getFullYear() !== new Date().getFullYear());
 }
 
 /** Bucket key ("2026-11-27", "2026-11-27T14:00") to a short axis label. */

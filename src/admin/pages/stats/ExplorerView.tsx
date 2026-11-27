@@ -6,8 +6,9 @@ import { useMemo, useState } from 'react';
 import { Badge } from '@cloudflare/kumo/components/badge';
 import { Loader } from '@cloudflare/kumo/components/loader';
 import { Empty } from '@cloudflare/kumo/components/empty';
-import { ChartLine } from '@phosphor-icons/react';
+import { Switch } from '@cloudflare/kumo/components/switch';
 import { useApi } from '../../lib/hooks';
+import { Link } from '../../lib/router';
 import {
   BarList,
   bucketLabel,
@@ -28,14 +29,14 @@ import {
 } from '../../components/charts';
 import { ErrorState, Loading } from '../../components/ui';
 import type { Breakdown, EpisodesResponse, ExploreResponse } from './types';
-import { Card, EmptyNote, Flag, Segmented, SectionTitle, toggleListValue, useStatsParams } from './parts/common';
+import { Card, EmptyNote, Segmented, SectionTitle, Subhead, toggleListValue, useStatsParams } from './parts/common';
 import { addDays, FilterBar } from './parts/FilterBar';
 import { ExplainPanel } from './parts/ExplainPanel';
 import { LaunchSection } from './parts/LaunchSection';
 import { EventsTable } from './parts/EventsTable';
 import { DiagnosticsPanels } from './parts/DiagnosticsPanels';
 
-const PLATFORM_NAMES: Record<string, string> = { iheart: 'iHeartRadio', youtube: 'YouTube', spotify: 'Spotify', web: 'Web browser', apple: 'Apple Podcasts', overcast: 'Overcast', other_apps: 'Other' };
+const PLATFORM_NAMES: Record<string, string> = { iheart: 'iHeartRadio', youtube: 'YouTube', spotify: 'Spotify', web: 'Web browser', apple: 'Apple Podcasts', overcast: 'Overcast', other_apps: 'Other apps' };
 
 export interface LockedEpisode {
   id: number;
@@ -114,6 +115,9 @@ export default function ExplorerView({ locked }: { locked?: LockedEpisode }) {
   const bd = (d: keyof ExploreResponse['breakdowns']): Breakdown | undefined => data?.breakdowns[d];
   const filterBy = (key: 'platform' | 'country' | 'device', value: string) => set({ [key]: toggleListValue(params[key], value) });
 
+  const cityShare = bd('city') && bd('city')!.total ? ((bd('city')!.with_value ?? 0) / bd('city')!.total) * 100 : null;
+  const refShare = bd('referrer') && bd('referrer')!.total ? ((bd('referrer')!.with_value ?? 0) / bd('referrer')!.total) * 100 : null;
+
   return (
     <div>
       <FilterBar
@@ -132,187 +136,212 @@ export default function ExplorerView({ locked }: { locked?: LockedEpisode }) {
       {!data ? (
         <Loading label="Counting downloads…" />
       ) : (
-        <div className={loading ? 'opacity-70 transition-opacity' : 'transition-opacity'} aria-busy={loading}>
+        <div className={`flex flex-col ${loading ? 'opacity-70 transition-opacity' : 'transition-opacity'}`} aria-busy={loading}>
           {data.totals.downloads === 0 && data.previous.downloads === 0 && (
-            <div className="mb-4 rounded-xl border border-kumo-line bg-kumo-base">
+            <div className="mb-6 rounded-xl bg-kumo-base ring ring-kumo-line">
               <Empty
-                icon={<ChartLine size={40} className="text-kumo-inactive" />}
                 title="No downloads in this period"
                 description={data.data_start ? `Downloads are recorded from ${dayLong(data.data_start)}. Try a longer period or remove filters.` : 'Downloads appear here as soon as someone plays an episode.'}
               />
             </div>
           )}
 
-          {/* Headline numbers */}
-          <div className="mb-4 grid grid-cols-2 gap-4 rounded-xl border border-kumo-line bg-kumo-base p-4 sm:grid-cols-3 sm:p-5 lg:grid-cols-6">
-            <Kpi size="lg" label="Downloads" value={n(data.totals.downloads)} change={data.change.downloads} changeSuffix=" vs previous" />
-            <Kpi label="Per day" value={data.totals.per_day.toLocaleString('en-GB')} change={data.change.per_day} />
-            <Kpi label="Listeners" value={n(data.totals.unique_ips)} change={data.change.unique_ips} note="unique IPs" />
-            <Kpi label="YouTube views" value={n(data.totals.youtube)} change={data.change.youtube} />
-            <Kpi label="Whole-file downloads" value={pct(data.totals.downloads ? (data.totals.complete / data.totals.downloads) * 100 : null)} note="of counted" />
-            <Kpi label="Peak" value={data.peak && data.peak.downloads ? n(data.peak.downloads) : '–'} note={data.peak && data.peak.downloads ? bucketLabel(data.peak.t, g) : undefined} />
-          </div>
-
-          {/* Over time */}
-          <Card
-            title="Over time"
-            sub={`${dayLong(data.filters.start)} – ${dayLong(data.filters.end)} by ${g}. ${g === 'day' ? 'Click a day to see what drove it.' : g === 'hour' ? '' : 'Click a bar to zoom in.'}`}
-            tools={
-              <>
-                <Segmented label="Series" value={mode} onChange={setMode} options={[{ value: 'total', label: 'Total' }, { value: 'platform', label: 'By platform' }]} />
-                {g !== 'hour' && (
-                  <label className="flex items-center gap-1.5 text-xs text-kumo-subtle">
-                    <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} className="accent-current" />
-                    Previous period
-                  </label>
-                )}
-                <button type="button" className="text-xs text-kumo-subtle underline-offset-2 hover:underline" aria-pressed={showTable} onClick={() => setShowTable((s) => !s)}>
-                  {showTable ? 'Chart' : 'Table'}
-                </button>
-              </>
-            }
-          >
-            {showTable ? (
-              <div className="max-h-80 overflow-y-auto">
-                <table className="w-full text-sm">
-                  <thead className="sticky top-0 bg-kumo-base text-left text-xs text-kumo-subtle">
-                    <tr>
-                      <th className="py-1 font-normal">Period</th>
-                      <th className="py-1 text-right font-normal">Downloads</th>
-                      {compare && data.previous_series.length > 0 && <th className="py-1 text-right font-normal">Previous</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...series].reverse().map((p, ri) => {
-                      const i = series.length - 1 - ri;
-                      return (
-                        <tr key={p.t} className="border-t border-kumo-line/60">
-                          <td className="py-1">{bucketLabel(p.t, g)}</td>
-                          <td className="py-1 text-right tabular-nums">{n(p.downloads)}</td>
-                          {compare && data.previous_series.length > 0 && <td className="py-1 text-right tabular-nums text-kumo-subtle">{n(data.previous_series[i])}</td>}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+          {/* Headline figures and the trend */}
+          <Card>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-6 sm:grid-cols-3 lg:grid-cols-[minmax(0,1.6fr)_repeat(5,minmax(0,1fr))] lg:items-end">
+              <div className="col-span-2 sm:col-span-3 lg:col-span-1">
+                <Kpi size="lg" label="Downloads" value={n(data.totals.downloads)} change={data.change.downloads} changeSuffix=" vs previous period" />
               </div>
-            ) : (
-              <>
-                <SeriesChart
-                  height={280}
-                  ariaLabel={`Downloads by ${g} from ${data.filters.start} to ${data.filters.end}`}
-                  labels={labels}
-                  series={chartSeries}
-                  markers={markers}
-                  xLabel={(t) => bucketLabel(t, g)}
-                  tooltipTitle={(i) => (g === 'day' ? dayLong(labels[i]) : bucketLabel(labels[i], g))}
-                  tooltipFoot={() => (g === 'day' ? ['Click to explain this day'] : [])}
-                  onClick={g === 'hour' ? undefined : onBucket}
-                />
-                <Legend
-                  items={[
-                    ...chartSeries.map((s) => ({ label: s.name, color: s.color, kind: (s as { dashed?: boolean }).dashed ? ('dashed' as const) : ('box' as const) })),
-                    ...(markers.length ? [{ label: 'Episode release', color: colors.marker, kind: 'dashed' as const }] : []),
-                  ]}
-                />
-              </>
-            )}
+              <Kpi label="Per day" value={data.totals.per_day.toLocaleString('en-GB')} change={data.change.per_day} />
+              <Kpi label="Listeners" value={n(data.totals.unique_ips)} change={data.change.unique_ips} />
+              <Kpi label="YouTube views" value={n(data.totals.youtube)} change={data.change.youtube} />
+              <Kpi label="Whole file" value={pct(data.totals.downloads ? (data.totals.complete / data.totals.downloads) * 100 : null)} note="of downloads" />
+              <Kpi label="Busiest" value={data.peak && data.peak.downloads ? n(data.peak.downloads) : '–'} note={data.peak && data.peak.downloads ? bucketLabel(data.peak.t, g) : undefined} />
+            </div>
+
+            <div className="mt-6 border-t border-kumo-line pt-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-kumo-subtle">
+                  {dayLong(data.filters.start)} to {dayLong(data.filters.end)}, by {g}.{' '}
+                  {g === 'day' ? 'Click a day to see what drove it.' : g === 'hour' ? '' : 'Click a bar to zoom in.'}
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  {g !== 'hour' && <Switch label="Previous period" checked={compare} onCheckedChange={setCompare} />}
+                  <Segmented label="Series" value={mode} onChange={setMode} options={[{ value: 'total', label: 'Total' }, { value: 'platform', label: 'By app' }]} />
+                  <Segmented label="Show as" value={showTable ? 'table' : 'chart'} onChange={(v) => setShowTable(v === 'table')} options={[{ value: 'chart', label: 'Chart' }, { value: 'table', label: 'Table' }]} />
+                </div>
+              </div>
+              {showTable ? (
+                <div className="max-h-96 overflow-y-auto">
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-kumo-base text-left text-kumo-subtle">
+                      <tr>
+                        <th className="py-2 font-medium">Period</th>
+                        <th className="py-2 text-right font-medium">Downloads</th>
+                        {compare && data.previous_series.length > 0 && <th className="py-2 text-right font-medium">Previous period</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...series].reverse().map((p, ri) => {
+                        const i = series.length - 1 - ri;
+                        return (
+                          <tr key={p.t} className="border-t border-kumo-line">
+                            <td className="py-2">{bucketLabel(p.t, g)}</td>
+                            <td className="py-2 text-right font-medium text-kumo-strong tabular-nums">{n(p.downloads)}</td>
+                            {compare && data.previous_series.length > 0 && <td className="py-2 text-right text-kumo-subtle tabular-nums">{n(data.previous_series[i])}</td>}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <>
+                  <SeriesChart
+                    height={280}
+                    ariaLabel={`Downloads by ${g} from ${data.filters.start} to ${data.filters.end}`}
+                    labels={labels}
+                    series={chartSeries}
+                    markers={markers}
+                    xLabel={(t) => bucketLabel(t, g)}
+                    tooltipTitle={(i) => (g === 'day' ? dayLong(labels[i]) : bucketLabel(labels[i], g))}
+                    tooltipFoot={() => (g === 'day' ? ['Click to see what drove this day'] : [])}
+                    onClick={g === 'hour' ? undefined : onBucket}
+                  />
+                  <Legend
+                    items={[
+                      ...chartSeries.map((s) => ({ label: s.name, color: s.color, kind: (s as { dashed?: boolean }).dashed ? ('dashed' as const) : ('box' as const) })),
+                      ...(markers.length ? [{ label: 'Episode release', color: colors.marker, kind: 'dashed' as const }] : []),
+                    ]}
+                  />
+                </>
+              )}
+            </div>
           </Card>
 
           {explainDate && <ExplainPanel date={explainDate} query={apiQuery} onClose={clicked ? () => setClicked(null) : undefined} />}
 
-          <SectionTitle>Who and where</SectionTitle>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <Card className="lg:col-span-2" title="Map" sub="Click a country to filter">
-              <WorldMap
-                rows={(bd('country')?.rows ?? []).map((r) => ({ code: String(r.key), label: r.label, value: r.downloads }))}
-                onSelect={(code) => filterBy('country', code)}
-              />
-            </Card>
-            <Card title="Countries" sub="Click to filter">
-              <div className="max-h-[22rem] overflow-y-auto pr-1">
+          <SectionTitle sub="Click a country, episode, app or device type to filter the whole page.">Audience</SectionTitle>
+          <div className="flex flex-col gap-6">
+            <Card title="Countries">
+              <div className="grid grid-cols-1 gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                <WorldMap
+                  rows={(bd('country')?.rows ?? []).map((r) => ({ code: String(r.key), label: r.label, value: r.downloads }))}
+                  onSelect={(code) => filterBy('country', code)}
+                />
                 <BarList
-                  items={(bd('country')?.rows ?? []).slice(0, 25).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share, icon: <Flag flag={r.flag} code={String(r.key)} /> }))}
+                  limit={8}
+                  items={(bd('country')?.rows ?? []).slice(0, 40).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share }))}
                   onSelect={(i) => i.key !== '??' && filterBy('country', String(i.key))}
                 />
               </div>
             </Card>
-          </div>
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {!locked && (
-              <Card title="Episodes" sub="Click to filter">
-                <BarList
-                  items={(bd('episode')?.rows ?? []).slice(0, 12).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share, title: r.label }))}
-                  onSelect={(i) => set({ episode: params.episode === String(i.key) ? '' : String(i.key) })}
-                />
-              </Card>
-            )}
-            <Card title="Platforms" sub="Click to filter">
-              <BarList
-                items={(bd('platform')?.rows ?? []).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share, color: slotColor(r.slot ?? 0, dark) }))}
-                onSelect={(i) => filterBy('platform', String(i.key))}
-              />
-            </Card>
-            <Card title="Device types" sub="Click to filter">
-              <BarList items={(bd('device_type')?.rows ?? []).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share }))} onSelect={(i) => filterBy('device', String(i.key))} />
-            </Card>
-            <Card title="Devices" sub="From the user agent">
-              <BarList items={(bd('device_name')?.rows ?? []).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share }))} />
-            </Card>
-            <Card title="Cities" sub={bd('city') ? `${pct(bd('city')!.total ? ((bd('city')!.with_value ?? 0) / bd('city')!.total) * 100 : null)} of downloads have a city` : undefined}>
-              <BarList
-                items={(bd('city')?.rows ?? []).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share, icon: <span className="text-xs text-kumo-subtle">{r.country}</span> }))}
-                empty="No city data in this period"
-              />
-            </Card>
-            <Card title="Referrers" sub={bd('referrer') ? `${pct(bd('referrer')!.total ? ((bd('referrer')!.with_value ?? 0) / bd('referrer')!.total) * 100 : null, 1)} of downloads came from a web page` : undefined}>
-              <BarList
-                items={(bd('referrer')?.rows ?? []).map((r) => ({ key: r.key, label: r.label || '(unknown)', value: r.downloads, share: r.share, tag: r.own_site ? <Badge variant="neutral">Your site</Badge> : undefined }))}
-                empty="No referrers in this period"
-              />
+            <Card>
+              <div className="grid grid-cols-1 gap-x-10 gap-y-10 md:grid-cols-2 xl:grid-cols-3">
+                {!locked && (
+                  <div className="min-w-0">
+                    <Subhead>Episodes</Subhead>
+                    <BarList
+                      limit={8}
+                      items={(bd('episode')?.rows ?? []).slice(0, 40).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share, title: r.label }))}
+                      onSelect={(i) => set({ episode: params.episode === String(i.key) ? '' : String(i.key) })}
+                    />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <Subhead>Apps</Subhead>
+                  <BarList
+                    limit={8}
+                    items={(bd('platform')?.rows ?? []).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share, color: slotColor(r.slot ?? 0, dark) }))}
+                    onSelect={(i) => filterBy('platform', String(i.key))}
+                  />
+                </div>
+                <div className="min-w-0">
+                  <Subhead>Device types</Subhead>
+                  <BarList limit={8} items={(bd('device_type')?.rows ?? []).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share }))} onSelect={(i) => filterBy('device', String(i.key))} />
+                </div>
+                <div className="min-w-0">
+                  <Subhead note="From the user agent">Devices</Subhead>
+                  <BarList limit={8} items={(bd('device_name')?.rows ?? []).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share }))} />
+                </div>
+                <div className="min-w-0">
+                  <Subhead note={cityShare !== null ? `${pct(cityShare)} of downloads have a city` : undefined}>Cities</Subhead>
+                  <BarList
+                    limit={8}
+                    items={(bd('city')?.rows ?? []).map((r) => ({ key: r.key, label: r.label, detail: r.country, value: r.downloads, share: r.share }))}
+                    empty="No city data in this period."
+                  />
+                </div>
+                <div className="min-w-0">
+                  <Subhead note={refShare !== null ? `${pct(refShare, 1)} of downloads came from a web page` : undefined}>Referrers</Subhead>
+                  <BarList
+                    limit={8}
+                    items={(bd('referrer')?.rows ?? []).map((r) => ({ key: r.key, label: r.label || 'Unknown', value: r.downloads, share: r.share, tag: r.own_site ? <Badge variant="outline">Your site</Badge> : undefined }))}
+                    empty="No referrers in this period."
+                  />
+                </div>
+              </div>
             </Card>
           </div>
 
-          <SectionTitle>When</SectionTitle>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <Card className="lg:col-span-2" title="Day and hour" sub={`Times in ${data.timezone}`}>
-              <HeatGrid days={data.heatmap.days} grid={data.heatmap.grid} max={data.heatmap.max} />
-            </Card>
-            <Card title="Day of week">
-              <BarList items={(bd('dow')?.rows ?? []).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share }))} />
-            </Card>
-          </div>
+          <SectionTitle sub={`Times in ${data.timezone}`}>When people listen</SectionTitle>
+          <Card>
+            <div className="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+              <div className="min-w-0">
+                <Subhead>Day and hour</Subhead>
+                <HeatGrid days={data.heatmap.days} grid={data.heatmap.grid} max={data.heatmap.max} />
+              </div>
+              <div className="min-w-0">
+                <Subhead>Day of week</Subhead>
+                <BarList items={(bd('dow')?.rows ?? []).map((r) => ({ key: r.key, label: r.label, value: r.downloads, share: r.share }))} />
+              </div>
+            </div>
+          </Card>
 
-          {data.events && (
+          {data.events ? (
             <>
-              <SectionTitle>Individual downloads</SectionTitle>
-              <Card pad={false} title={`${n(data.events.length)} counted downloads`} sub="Newest first, up to 500. Listener IDs are masked; the same listener keeps the same ID. YouTube views have no time of day.">
+              <SectionTitle sub="Newest first, up to 500. Listener IDs are masked; the same listener keeps the same ID. YouTube views have no time of day.">Individual downloads</SectionTitle>
+              <Card pad={false} title={`${n(data.events.length)} counted download${data.events.length === 1 ? '' : 's'}`}>
                 <EventsTable events={data.events} timezone={data.timezone} showDate={data.filters.days > 1} />
               </Card>
             </>
+          ) : (
+            <p className="mt-4 text-sm text-kumo-subtle">
+              Choose a period of 3 days or fewer to see each download.
+              {!locked && (
+                <>
+                  {' '}
+                  The{' '}
+                  <Link href="/admin/stats/downloads" className="font-medium text-kumo-link hover:underline">
+                    download log
+                  </Link>{' '}
+                  has every request, including the ones that weren’t counted.
+                </>
+              )}
+            </p>
           )}
-          {!data.events && !locked && <p className="mt-4 text-xs text-kumo-subtle">Choose 3 days or fewer to see individual downloads.</p>}
 
           {!locked && (
             <>
-              <SectionTitle id="episodes">Episode launches</SectionTitle>
-              <LaunchSection filterQuery={filterOnly} />
+              <div className="mt-12 scroll-mt-28" id="episodes">
+                <LaunchSection filterQuery={filterOnly} />
+              </div>
               <SectionTitle>Data quality</SectionTitle>
               <DiagnosticsPanels />
             </>
           )}
           {loading && (
-            <div className="pointer-events-none fixed bottom-4 right-4 z-30 flex items-center gap-2 rounded-full border border-kumo-line bg-kumo-base px-3 py-1.5 text-xs text-kumo-subtle shadow" role="status">
+            <div className="pointer-events-none fixed right-6 bottom-6 z-30 flex items-center gap-2 rounded-full bg-kumo-base px-4 py-2 text-sm text-kumo-subtle shadow-lg ring ring-kumo-line" role="status">
               <Loader size="sm" /> Updating…
             </div>
           )}
-          <p className="mt-6 text-xs text-kumo-subtle">
-            Unique downloads: one per listener and app per episode per day, bots removed, including YouTube views. Days are in {data.timezone}.
+          <p className="mt-10 text-sm text-kumo-subtle">
+            Unique downloads: one per listener and app per episode per day, with bots removed, including YouTube views. Days are in {data.timezone}.
             {data.data_start ? ` Data from ${dayLong(data.data_start)}.` : ''} {compact(data.totals.downloads)} downloads in this view.
           </p>
         </div>
       )}
-      {!data && error && <EmptyNote>Could not load stats.</EmptyNote>}
+      {!data && error && <EmptyNote>Couldn’t load stats.</EmptyNote>}
     </div>
   );
 }
