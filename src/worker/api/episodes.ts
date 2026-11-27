@@ -201,7 +201,8 @@ export const episodesApi = new Hono<AppEnv>()
       all<Row>(
         db,
         `SELECT id, title, slug, guid, status, published_at, episode_number, season_number, episode_type, explicit,
-                duration_seconds, audio_key, audio_size, artwork_key, transcript_key, created_at, updated_at
+                duration_seconds, audio_key, audio_size, artwork_key, transcript_key, created_at, updated_at,
+                substr(description, 1, 3000) AS description_head
            FROM episodes ${whereSql} ORDER BY ${sort} LIMIT ? OFFSET ?`,
         ...params,
         perPage,
@@ -257,6 +258,7 @@ export const episodesApi = new Hono<AppEnv>()
         public_url: ep.public_url,
         downloads: dl.get(ep.id) ?? 0,
         updated_at: ep.updated_at,
+        excerpt: notesExcerpt(String(r.description_head ?? '')),
       };
     });
     return c.json({
@@ -455,3 +457,31 @@ export async function attachAudio(
   return (await getEpisode(db, ep.id))!;
 }
 
+/**
+ * A plain-text summary of the show notes for lists: the first paragraph that isn't a
+ * "Label: value" metadata block (Hosts / Duration / Release), at most ~200 characters.
+ */
+export function notesExcerpt(html: string, max = 200): string {
+  const decode = (t: string) =>
+    t
+      .replace(/<br\s*\/?>/gi, ' ')
+      .replace(/<[^>]*>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#0?39;|&apos;/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+  const paras = html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) ?? [html];
+  let text = '';
+  for (const p of paras) {
+    if ((p.match(/<(strong|b)>[^<]{1,40}:\s*<\/(strong|b)>/gi) ?? []).length >= 2) continue; // metadata block
+    text = decode(p);
+    if (text.length > 40) break;
+  }
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  return cut.slice(0, Math.max(cut.lastIndexOf(' '), max * 0.6)).replace(/[\s,;:–-]+$/, '') + '…';
+}

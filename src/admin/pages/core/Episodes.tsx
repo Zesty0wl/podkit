@@ -30,6 +30,7 @@ interface Row {
   artwork_url: string | null;
   artwork_thumb_url: string | null;
   downloads: number;
+  excerpt?: string;
 }
 
 interface ListResponse {
@@ -114,6 +115,7 @@ function EpisodeRow({ e, timezone }: { e: Row; timezone: string }) {
             </>
           )}
         </p>
+        {e.excerpt && <p className="line-clamp-2 hidden text-sm leading-relaxed text-kumo-subtle md:block">{e.excerpt}</p>}
         {dateLabel && (
           <p className="text-xs text-kumo-subtle sm:hidden" title={formatDateTime(date, timezone)}>
             {dateLabel}
