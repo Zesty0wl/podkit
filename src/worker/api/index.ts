@@ -17,6 +17,7 @@ import { youtubeApi } from '../integrations/youtube/api';
 import { podcastIndexApi } from '../integrations/podcastindex/api';
 import { vaultApi } from '../integrations/vault/api';
 import { mcpAdminApi } from '../mcp/admin-api';
+import { importApi } from './import';
 
 export const apiRoutes = new Hono<AppEnv>()
   .route('/auth', authApi) //               /api/auth/*        login, logout, me, setup, password links
@@ -34,4 +35,5 @@ export const apiRoutes = new Hono<AppEnv>()
   .route('/youtube', youtubeApi) //         /api/youtube/*
   .route('/podcastindex', podcastIndexApi) // /api/podcastindex/*
   .route('/vault', vaultApi) //             /api/vault/*
-  .route('/mcp', mcpAdminApi); //           /api/mcp/*         tokens + enable switch
+  .route('/mcp', mcpAdminApi) //            /api/mcp/*         tokens + enable switch
+  .route('/import', importApi); //          /api/import/*      Docker PodKit migration endpoint
