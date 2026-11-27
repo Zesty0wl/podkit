@@ -23,6 +23,11 @@ export function applyMode(mode: Mode): void {
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
 }
 
+/** The mode actually shown (system resolved to light or dark). */
+export function effectiveDark(mode: Mode): boolean {
+  return mode === 'dark' || (mode === 'system' && systemDark());
+}
+
 export function useMode(): [Mode, (m: Mode) => void] {
   const [mode, setMode] = useState<Mode>(storedMode);
   useEffect(() => {

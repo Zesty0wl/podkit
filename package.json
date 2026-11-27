@@ -21,6 +21,7 @@
   "dependencies": {
     "@cloudflare/kumo": "^2.19.0",
     "@phosphor-icons/react": "^2.1.10",
+    "@primer/octicons-react": "^19.42.0",
     "echarts": "^6.1.0",
     "hono": "4.13.19",
     "marked": "^18.2.1",

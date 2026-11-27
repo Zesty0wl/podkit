@@ -6,13 +6,24 @@ import { Loader } from '@cloudflare/kumo/components/loader';
 import { WarningCircle } from '@phosphor-icons/react';
 import { errorMessage } from './format';
 
-export function PageHeader({ title, description, actions, back }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; back?: ReactNode }) {
+/** Page title block (large title, one-line description, up to two actions). No icons: see DESIGN.md. */
+export function PageHeader({
+  title,
+  description,
+  actions,
+  back,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  back?: ReactNode;
+}) {
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
-      <div className="min-w-0">
+    <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div className="flex min-w-0 flex-col gap-1">
         {back && <div className="mb-1 text-sm">{back}</div>}
-        <h1 className="truncate text-2xl font-semibold text-kumo-default">{title}</h1>
-        {description && <p className="mt-1 text-sm text-kumo-subtle">{description}</p>}
+        <h1 className="min-w-0 truncate text-2xl font-semibold text-kumo-strong sm:text-3xl">{title}</h1>
+        {description && <p className="max-w-3xl text-base text-kumo-subtle">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
@@ -36,17 +47,17 @@ export function Section({
   id?: string;
 }) {
   return (
-    <section id={id} className={`rounded-xl border border-kumo-line bg-kumo-base ${className}`}>
+    <section id={id} className={`rounded-xl bg-kumo-base ring ring-kumo-line ${className}`}>
       {(title || actions) && (
-        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-kumo-line px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-5 sm:px-6 sm:pt-6">
           <div className="min-w-0">
-            {title && <h2 className="text-base font-semibold text-kumo-default">{title}</h2>}
-            {description && <p className="mt-0.5 text-sm text-kumo-subtle">{description}</p>}
+            {title && <h2 className="text-lg font-semibold text-kumo-strong">{title}</h2>}
+            {description && <p className="mt-1 max-w-3xl text-sm text-kumo-subtle">{description}</p>}
           </div>
-          {actions && <div className="flex items-center gap-2">{actions}</div>}
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
       )}
-      <div className="space-y-4 px-5 py-4">{children}</div>
+      <div className="space-y-5 p-5 sm:p-6">{children}</div>
     </section>
   );
 }
@@ -80,7 +91,7 @@ export function ErrorState({ error, retry }: { error: unknown; retry?: () => voi
 /** Sticky footer bar for long forms (Save / Cancel). */
 export function SaveBar({ children, dirty }: { children: ReactNode; dirty?: boolean }) {
   return (
-    <div className="sticky bottom-0 z-10 -mx-4 mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-kumo-line bg-kumo-base/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+    <div className="sticky bottom-0 z-10 -mx-4 mt-8 flex flex-wrap items-center justify-end gap-3 border-t border-kumo-line bg-kumo-base/95 px-4 py-3 backdrop-blur sm:-mx-8 sm:px-8">
       {dirty && <span className="mr-auto text-sm text-kumo-subtle">Unsaved changes</span>}
       {children}
     </div>

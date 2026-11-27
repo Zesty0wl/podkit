@@ -8,7 +8,7 @@ import { InputArea } from '@cloudflare/kumo/components/input';
 import { Loader } from '@cloudflare/kumo/components/loader';
 import { Select } from '@cloudflare/kumo/components/select';
 import { Tabs } from '@cloudflare/kumo/components/tabs';
-import { ArrowRight, ChartBar, GearSix, Lightbulb, MagnifyingGlass, NotePencil, Sparkle, Trash, Warning } from '@phosphor-icons/react';
+import { AlertIcon, TrashIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { useApi, useJob } from '../../lib/hooks';
 import { Link, navigate } from '../../lib/router';
@@ -55,26 +55,23 @@ interface Dashboard {
 
 type Kind = 'performance_insights' | 'episode_recommendations' | 'deep_dive';
 
-const ANALYSES: { kind: Kind; type: string; title: string; icon: React.ComponentType<{ size?: number; weight?: 'duotone' | 'regular' }>; text: string }[] = [
+const ANALYSES: { kind: Kind; type: string; title: string; text: string }[] = [
   {
     kind: 'performance_insights',
     type: 'performance_insights',
     title: 'Explain my stats',
-    icon: ChartBar,
     text: 'Every spike and dip in the last 30–60 days, how much is real listening, and which sources are bots.',
   },
   {
     kind: 'episode_recommendations',
     type: 'episode_recommendations',
     title: 'What should we record next?',
-    icon: Lightbulb,
     text: 'Up to three episode ideas, argued from your catalogue, launch benchmarks and expected downloads.',
   },
   {
     kind: 'deep_dive',
     type: 'performance_deep_dive',
     title: 'Deep dive',
-    icon: MagnifyingGlass,
     text: 'Follow one thread – your question, or the biggest unexplained change – into the evidence.',
   },
 ];
@@ -123,7 +120,7 @@ function LatestReport({ report }: { report: ZenResponseSummary }) {
     <section aria-labelledby="zen-latest" className="overflow-hidden rounded-xl bg-kumo-base ring ring-kumo-line">
       <div className="flex flex-col gap-5 p-5 sm:p-6">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-kumo-subtle">
-          <span className="font-medium uppercase tracking-wide text-kumo-brand">Latest report</span>
+          <span className="font-medium text-kumo-strong">Latest report</span>
           <TypeBadge type={report.response_type} />
           <span>{ago(report.created_at)}</span>
           {report.truncated && <Badge variant="orange">Cut off</Badge>}
@@ -144,7 +141,7 @@ function LatestReport({ report }: { report: ZenResponseSummary }) {
           </div>
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="primary" size="lg" icon={<ArrowRight />} onClick={() => navigate(href)}>
+          <Button variant="primary" size="lg" onClick={() => navigate(href)}>
             Read the report
           </Button>
           <span className="text-sm text-kumo-subtle">
@@ -256,7 +253,6 @@ function AskZen({
           <div role="radiogroup" aria-label="Analysis" className="grid gap-3 md:grid-cols-3">
             {ANALYSES.map((a) => {
               const on = a.kind === kind;
-              const Icon = a.icon;
               return (
                 <button
                   key={a.kind}
@@ -264,17 +260,12 @@ function AskZen({
                   role="radio"
                   aria-checked={on}
                   onClick={() => setKind(a.kind)}
-                  className={`flex min-w-0 gap-3 rounded-lg p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kumo-focus ${
+                  className={`flex min-w-0 flex-col gap-1 rounded-lg p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kumo-focus ${
                     on ? 'bg-kumo-base ring-2 ring-kumo-brand' : 'bg-kumo-base/60 ring ring-kumo-line hover:bg-kumo-base'
                   }`}
                 >
-                  <span className={`mt-0.5 shrink-0 ${on ? 'text-kumo-brand' : 'text-kumo-subtle'}`}>
-                    <Icon size={24} weight={on ? 'duotone' : 'regular'} />
-                  </span>
-                  <span className="flex min-w-0 flex-col gap-1">
-                    <span className="font-medium text-kumo-strong">{a.title}</span>
-                    <span className="text-sm leading-snug text-kumo-subtle">{a.text}</span>
-                  </span>
+                  <span className="font-medium text-kumo-strong">{a.title}</span>
+                  <span className="text-sm leading-snug text-kumo-subtle">{a.text}</span>
                 </button>
               );
             })}
@@ -308,8 +299,8 @@ function AskZen({
               <Select label="Model" value={model} onValueChange={(v) => setModel((v as string | null) ?? AUTO)} items={modelItems} />
             </div>
             <div className="flex flex-col items-stretch gap-2 sm:items-end">
-              <Button variant="primary" size="lg" icon={<Sparkle weight="fill" />} loading={starting} onClick={() => void start()}>
-                Run “{selected.title}”
+              <Button variant="primary" size="lg" loading={starting} onClick={() => void start()}>
+                Run analysis
               </Button>
               <span className="text-xs text-kumo-subtle sm:text-right">
                 One to three minutes{cost ? `, usually ${cost}` : ''}
@@ -349,7 +340,7 @@ function History({ data, onDelete }: { data: Dashboard; onDelete: (id: number) =
         />
       </div>
       {rows.length === 0 ? (
-        <Empty icon={<Sparkle size={32} />} title="No reports yet" description="Run an analysis above and it will be saved here." />
+        <Empty title="No reports yet" description="Run an analysis above and it will be saved here." />
       ) : (
         <ul className="divide-y divide-kumo-line overflow-hidden rounded-xl bg-kumo-base ring ring-kumo-line">
           {rows.map((r) => (
@@ -377,7 +368,7 @@ function History({ data, onDelete }: { data: Dashboard; onDelete: (id: number) =
                   variant="ghost"
                   shape="square"
                   aria-label={`Delete report: ${r.prompt_summary || r.id}`}
-                  icon={<Trash size={18} />}
+                  icon={<TrashIcon size={16} />}
                   onClick={() => onDelete(r.id)}
                   className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
                 />
@@ -423,21 +414,19 @@ export default function ZenDashboard() {
   const latest = data?.responses[0];
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-8 p-4 sm:p-6 lg:p-8">
+    <div className="mx-auto flex max-w-5xl flex-col gap-8">
       {confirmEl}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="flex items-center gap-2 text-2xl font-semibold text-kumo-strong sm:text-3xl">
-            <Sparkle size={28} weight="duotone" className="text-kumo-brand" /> Zen insights
-          </h1>
+          <h1 className="text-2xl font-semibold text-kumo-strong sm:text-3xl">Zen insights</h1>
           <p className="text-base text-kumo-subtle">AI reports that explain your downloads and suggest what to record next.</p>
         </div>
         {isAdmin && (
           <div className="flex gap-2">
-            <Button variant="secondary" icon={<NotePencil />} onClick={() => navigate('/admin/zen/prompts')}>
+            <Button variant="secondary" onClick={() => navigate('/admin/zen/prompts')}>
               Prompts
             </Button>
-            <Button variant="secondary" icon={<GearSix />} onClick={() => navigate('/admin/ai')}>
+            <Button variant="secondary" onClick={() => navigate('/admin/ai')}>
               AI settings
             </Button>
           </div>
@@ -454,7 +443,7 @@ export default function ZenDashboard() {
       {data && !data.configured && (
         <Banner
           variant="alert"
-          icon={<Warning weight="fill" />}
+          icon={<AlertIcon size={16} />}
           title="No AI provider set up yet"
           description={isAdmin ? 'Add an Anthropic or OpenAI API key to run analyses.' : 'Ask an admin to add an Anthropic or OpenAI API key.'}
           action={isAdmin ? <Link href="/admin/ai">Open AI settings</Link> : undefined}
@@ -483,7 +472,7 @@ export default function ZenDashboard() {
 
       {data && data.responses.length > 0 && <History data={data} onDelete={(id) => void remove(id)} />}
       {data && data.responses.length === 0 && data.configured && (
-        <Empty icon={<Sparkle size={32} />} title="No reports yet" description="Pick an analysis above and run it. Reports are saved here." />
+        <Empty title="No reports yet" description="Pick an analysis above and run it. Reports are saved here." />
       )}
     </div>
   );
@@ -495,7 +484,7 @@ function FailedNotice({ jobId, onDismiss }: { jobId: string; onDismiss: () => vo
   return (
     <Banner
       variant="error"
-      icon={<Warning weight="fill" />}
+      icon={<AlertIcon size={16} />}
       title={job.status === 'cancelled' ? 'The analysis was cancelled' : 'The analysis failed'}
       description={job.error || 'No details were recorded.'}
       action={

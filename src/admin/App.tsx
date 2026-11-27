@@ -9,33 +9,31 @@ import { DropdownMenu } from '@cloudflare/kumo/components/dropdown';
 import { Toasty } from '@cloudflare/kumo/components/toast';
 import { LinkProvider } from '@cloudflare/kumo/utils';
 import {
-  Archive,
-  ArrowSquareOut,
-  Brain,
-  Broadcast,
-  Browser,
-  ChartLine,
-  ChatsCircle,
-  Circle,
-  Desktop,
-  House,
-  List as ListIcon,
-  ListBullets,
-  MagnifyingGlass,
-  Microphone,
-  Moon,
-  Plugs,
-  Rss,
-  ShareNetwork,
-  SignOut,
-  Sparkle,
-  Sun,
-  User,
-  UserCircle,
-  Users,
-  Vault,
-  YoutubeLogo,
-} from '@phosphor-icons/react';
+  ArchiveIcon,
+  BroadcastIcon,
+  BrowserIcon,
+  CommentDiscussionIcon,
+  CpuIcon,
+  DatabaseIcon,
+  DotIcon,
+  GraphIcon,
+  HomeIcon,
+  LightBulbIcon,
+  LinkExternalIcon,
+  ListUnorderedIcon,
+  MoonIcon,
+  PeopleIcon,
+  PersonIcon,
+  PlugIcon,
+  PulseIcon,
+  RssIcon,
+  SearchIcon,
+  ShareAndroidIcon,
+  SignOutIcon,
+  SunIcon,
+  ThreeBarsIcon,
+  VideoIcon,
+} from './components/icons';
 import { NAV, ROUTES, type RouteDef } from './routes';
 import { api } from './lib/api';
 import { matchPath, navigate, RouterProvider, useLocation } from './lib/router';
@@ -43,12 +41,27 @@ import { can, SessionContext, type SessionInfo } from './lib/session';
 import { AppLink } from './components/AppLink';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { toasts } from './components/toast';
-import { useMode, type Mode } from './components/theme-mode';
+import { effectiveDark, useMode, type Mode } from './components/theme-mode';
 import { Loading } from './components/ui';
 
+/** NAV icon names (routes.tsx) -> Octicons. */
 const ICONS: Record<string, ComponentType<{ className?: string; size?: number }>> = {
-  House, Microphone, ChartLine, Sparkle, Broadcast, Browser, ShareNetwork, ChatsCircle, YoutubeLogo,
-  MagnifyingGlass, Brain, Plugs, Vault, Users, ListBullets, Archive,
+  House: HomeIcon,
+  Microphone: ListUnorderedIcon,
+  ChartLine: GraphIcon,
+  Sparkle: LightBulbIcon,
+  Broadcast: BroadcastIcon,
+  Browser: BrowserIcon,
+  ShareNetwork: ShareAndroidIcon,
+  ChatsCircle: CommentDiscussionIcon,
+  YoutubeLogo: VideoIcon,
+  MagnifyingGlass: SearchIcon,
+  Brain: CpuIcon,
+  Plugs: PlugIcon,
+  Vault: DatabaseIcon,
+  Users: PeopleIcon,
+  ListBullets: PulseIcon,
+  Archive: ArchiveIcon,
 };
 
 function findRoute(pathname: string): { route: RouteDef; params: Record<string, string> } | null {
@@ -194,7 +207,7 @@ function Shell({ session, children }: { session: SessionInfo; children: React.Re
       <div className="flex min-w-0 flex-1 flex-col bg-kumo-recessed">
         <TopBar session={session} />
         <main id="main" className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">{children}</div>
+          <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-8 sm:py-8">{children}</div>
         </main>
       </div>
     </Sidebar.Provider>
@@ -225,7 +238,7 @@ function Nav({ session }: { session: SessionInfo }) {
             <Sidebar.GroupLabel>{g.label}</Sidebar.GroupLabel>
             <Sidebar.Menu>
               {g.items.map((i) => (
-                <Sidebar.MenuButton key={i.href} href={i.href} icon={ICONS[i.icon] ?? Circle} active={active === i.href} tooltip={i.label}>
+                <Sidebar.MenuButton key={i.href} href={i.href} icon={ICONS[i.icon] ?? DotIcon} active={active === i.href} tooltip={i.label}>
                   {i.label}
                 </Sidebar.MenuButton>
               ))}
@@ -250,7 +263,33 @@ function PodKitMark() {
   );
 }
 
-const MODE_ICON: Record<Mode, typeof Sun> = { light: Sun, dark: Moon, system: Desktop };
+/** Light/dark switch: one click flips the mode; "Match system" lives in the account menu. */
+function ModeToggle({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void }) {
+  const dark = effectiveDark(mode);
+  const btn = (value: 'light' | 'dark', Icon: typeof SunIcon, label: string) => {
+    const on = dark === (value === 'dark');
+    return (
+      <button
+        type="button"
+        aria-pressed={on}
+        aria-label={label}
+        title={label}
+        onClick={() => setMode(value)}
+        className={`flex size-8 items-center justify-center rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-kumo-focus ${
+          on ? 'bg-kumo-base text-kumo-strong shadow-xs ring ring-kumo-line' : 'text-kumo-subtle hover:text-kumo-default'
+        }`}
+      >
+        <Icon size={16} aria-hidden />
+      </button>
+    );
+  };
+  return (
+    <div role="group" aria-label="Colour mode" className="flex items-center gap-0.5 rounded-lg bg-kumo-recessed p-0.5 ring ring-kumo-hairline">
+      {btn('light', SunIcon, 'Light mode')}
+      {btn('dark', MoonIcon, 'Dark mode')}
+    </div>
+  );
+}
 
 function TopBar({ session }: { session: SessionInfo }) {
   const [mode, setMode] = useMode();
@@ -262,45 +301,31 @@ function TopBar({ session }: { session: SessionInfo }) {
   };
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-kumo-line bg-kumo-base px-3 sm:px-4">
-      <Button variant="ghost" shape="square" icon={ListIcon} aria-label="Toggle navigation" onClick={toggleSidebar} />
+      <Button variant="ghost" shape="square" icon={<ThreeBarsIcon size={16} />} aria-label="Toggle navigation" onClick={toggleSidebar} />
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {p?.artwork_url ? (
           <img src={p.artwork_url} alt="" className="size-8 shrink-0 rounded-md border border-kumo-line object-cover" />
         ) : (
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-kumo-tint">
-            <Microphone size={16} aria-hidden />
-          </span>
+          <span className="size-8 shrink-0 rounded-md bg-kumo-tint" aria-hidden />
         )}
         <span className="truncate font-medium text-kumo-default">{p?.title ?? 'PodKit'}</span>
       </div>
       {p && (
         <div className="hidden items-center gap-1 sm:flex">
           <a href={p.public_url} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm text-kumo-subtle hover:bg-kumo-tint hover:text-kumo-default">
-            <ArrowSquareOut size={16} aria-hidden /> Website
+            Website <LinkExternalIcon size={12} aria-hidden />
           </a>
           <a href={`${p.public_url}/feed.xml`} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm text-kumo-subtle hover:bg-kumo-tint hover:text-kumo-default">
-            <Rss size={16} aria-hidden /> Feed
+            <RssIcon size={12} aria-hidden /> Feed
           </a>
         </div>
       )}
-      <DropdownMenu>
-        <DropdownMenu.Trigger render={<Button variant="ghost" shape="square" icon={MODE_ICON[mode]} aria-label="Colour mode" />} />
-        <DropdownMenu.Content>
-          <DropdownMenu.Group>
-            <DropdownMenu.Label>Appearance</DropdownMenu.Label>
-            <DropdownMenu.RadioGroup value={mode} onValueChange={(v: Mode) => setMode(v)}>
-              <DropdownMenu.RadioItem value="light" icon={Sun}>Light</DropdownMenu.RadioItem>
-              <DropdownMenu.RadioItem value="dark" icon={Moon}>Dark</DropdownMenu.RadioItem>
-              <DropdownMenu.RadioItem value="system" icon={Desktop}>Match system</DropdownMenu.RadioItem>
-            </DropdownMenu.RadioGroup>
-          </DropdownMenu.Group>
-        </DropdownMenu.Content>
-      </DropdownMenu>
+      <ModeToggle mode={mode} setMode={setMode} />
       <DropdownMenu>
         <DropdownMenu.Trigger
           render={
-            <Button variant="ghost" icon={UserCircle} aria-label="Account menu">
-              <span className="hidden max-w-32 truncate md:inline">{session.user?.username}</span>
+            <Button variant="ghost" aria-label="Account menu">
+              <span className="max-w-32 truncate">{session.user?.username}</span>
             </Button>
           }
         />
@@ -309,17 +334,26 @@ function TopBar({ session }: { session: SessionInfo }) {
             <DropdownMenu.Label>
               {session.user?.email} · {session.user?.role}
             </DropdownMenu.Label>
-            <DropdownMenu.Item icon={User} onClick={() => navigate('/admin/account')}>
+            <DropdownMenu.Item onClick={() => navigate('/admin/account')}>
               Your account
             </DropdownMenu.Item>
             {p && (
-              <DropdownMenu.Item icon={ArrowSquareOut} onClick={() => window.open(p.public_url, '_blank', 'noopener')}>
+              <DropdownMenu.Item onClick={() => window.open(p.public_url, '_blank', 'noopener')}>
                 View website
               </DropdownMenu.Item>
             )}
           </DropdownMenu.Group>
           <DropdownMenu.Separator />
-          <DropdownMenu.Item icon={SignOut} onClick={signOut}>
+          <DropdownMenu.Group>
+            <DropdownMenu.Label>Appearance</DropdownMenu.Label>
+            <DropdownMenu.RadioGroup value={mode} onValueChange={(v: Mode) => setMode(v)}>
+              <DropdownMenu.RadioItem value="light">Light</DropdownMenu.RadioItem>
+              <DropdownMenu.RadioItem value="dark">Dark</DropdownMenu.RadioItem>
+              <DropdownMenu.RadioItem value="system">Match system</DropdownMenu.RadioItem>
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Group>
+          <DropdownMenu.Separator />
+          <DropdownMenu.Item onClick={signOut}>
             Sign out
           </DropdownMenu.Item>
         </DropdownMenu.Content>
