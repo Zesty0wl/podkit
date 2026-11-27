@@ -206,7 +206,7 @@ function Shell({ session, children }: { session: SessionInfo; children: React.Re
       <Nav session={session} />
       <div className="flex min-w-0 flex-1 flex-col bg-kumo-recessed">
         <TopBar session={session} />
-        <main id="main" className="min-h-0 flex-1 overflow-y-auto">
+        <main id="main" className="relative min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-8 sm:py-8">{children}</div>
         </main>
       </div>

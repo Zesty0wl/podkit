@@ -1,12 +1,12 @@
-/** One saved Zen report, rendered safely, with follow-up deep dives. */
+/** One saved Zen report, typeset as a document, with follow-up deep dives. */
 import { useEffect, useState } from 'react';
 import { Badge } from '@cloudflare/kumo/components/badge';
 import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { InputArea } from '@cloudflare/kumo/components/input';
-import { LayerCard } from '@cloudflare/kumo/components/layer-card';
 import { Loader } from '@cloudflare/kumo/components/loader';
-import { ArrowLeft, Copy, DownloadSimple, MagnifyingGlass, Trash, Warning } from '@phosphor-icons/react';
+import { ChevronLeftIcon } from '@primer/octicons-react';
+import { AlertIcon, TrashIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { useApi, useJob } from '../../lib/hooks';
 import { Link, navigate, useParams } from '../../lib/router';
@@ -27,8 +27,16 @@ interface ResponseDetail {
   truncated: boolean;
   parent_id: number | null;
   cost: string;
+  cost_usd?: number;
   created_at: string;
   follow_ups: { id: number; prompt_summary: string; created_at: string }[];
+}
+
+/** "$0.23": two decimals is plenty for a report's cost. */
+function money(d: ResponseDetail): string {
+  const n = typeof d.cost_usd === 'number' ? d.cost_usd : Number(String(d.cost).replace(/[^0-9.]/g, ''));
+  if (!Number.isFinite(n) || (n === 0 && !/\d/.test(String(d.cost)))) return d.cost;
+  return n < 0.01 ? 'under $0.01' : `$${n.toFixed(2)}`;
 }
 
 function DeepDiveRun({ jobId, startedAt, onEnd }: { jobId: string; startedAt: number; onEnd: () => void }) {
@@ -44,7 +52,7 @@ function DeepDiveRun({ jobId, startedAt, onEnd }: { jobId: string; startedAt: nu
     return (
       <Banner
         variant="error"
-        icon={<Warning weight="fill" />}
+        icon={<AlertIcon size={16} />}
         title="The deep dive failed"
         description={job.error || 'Cancelled'}
         action={
@@ -55,7 +63,12 @@ function DeepDiveRun({ jobId, startedAt, onEnd }: { jobId: string; startedAt: nu
       />
     );
   }
-  return <JobProgress job={job} label="Deep dive in progress" startedAt={startedAt} />;
+  return (
+    <div className="flex flex-col gap-3">
+      <JobProgress job={job} label="Deep dive in progress" startedAt={startedAt} />
+      <p className="text-sm text-kumo-subtle">This takes one to three minutes. The new report opens when it’s ready.</p>
+    </div>
+  );
 }
 
 export default function ZenResponse() {
@@ -117,61 +130,88 @@ export default function ZenResponse() {
   const isStats = data?.response_type === 'performance_insights' || data?.response_type === 'performance_deep_dive';
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 p-4 sm:p-6">
+    <div className="mx-auto flex max-w-3xl flex-col gap-8">
       {confirmEl}
-      <Link href="/admin/zen" className="flex items-center gap-1 text-sm text-kumo-link">
-        <ArrowLeft size={14} /> Zen insights
-      </Link>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link href="/admin/zen" className="inline-flex items-center gap-1 text-sm text-kumo-link hover:underline">
+          <ChevronLeftIcon size={16} />
+          Zen insights
+        </Link>
+        {data && (
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => void copy()}>
+              {copied ? 'Copied' : 'Copy Markdown'}
+            </Button>
+            <Button variant="secondary" onClick={download}>
+              Download
+            </Button>
+            <Button variant="ghost" shape="square" icon={<TrashIcon size={16} />} aria-label="Delete this report" title="Delete" onClick={() => void remove()} />
+          </div>
+        )}
+      </div>
+
       {error && <Banner variant="error" title="Couldn't load this report" description={error.message} />}
       {loading && !data && (
         <div className="flex justify-center p-12">
           <Loader size="lg" />
         </div>
       )}
+      {actionError && <Banner variant="error" title="Something went wrong" description={actionError} />}
+
       {data && (
         <>
-          <header className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant={RESPONSE_TYPES[data.response_type]?.badge ?? 'neutral'}>{responseLabel(data.response_type)}</Badge>
-              {data.truncated && <Badge variant="warning">May be cut off</Badge>}
-            </div>
-            <h1 className="text-2xl font-semibold text-kumo-strong">{data.prompt_summary || `Report ${data.id}`}</h1>
-            <p className="text-sm text-kumo-subtle">
-              {formatDateTime(data.created_at)} · {data.model_used} · {formatTokens(data.prompt_tokens)} in / {formatTokens(data.completion_tokens)} out · about {data.cost}
-            </p>
-            {data.parent_id && (
-              <p className="text-sm">
-                Follows up <Link href={`/admin/zen/responses/${data.parent_id}`} className="text-kumo-link underline">an earlier report</Link>.
+          <article className="rounded-xl bg-kumo-base px-5 py-8 ring ring-kumo-line sm:px-12 sm:py-12">
+            <header className="mb-10 flex flex-col gap-4 border-b border-kumo-line pb-8">
+              <div className="flex flex-wrap items-center gap-2 text-sm text-kumo-subtle">
+                <Badge variant={RESPONSE_TYPES[data.response_type]?.badge ?? 'neutral'}>{responseLabel(data.response_type)}</Badge>
+                {data.parent_id && (
+                  <span>
+                    Follows up{' '}
+                    <Link href={`/admin/zen/responses/${data.parent_id}`} className="text-kumo-link hover:underline">
+                      an earlier report
+                    </Link>
+                  </span>
+                )}
+              </div>
+              <h1 className="text-3xl leading-tight font-semibold tracking-tight text-balance text-kumo-strong sm:text-4xl">
+                {data.prompt_summary || `Report ${data.id}`}
+              </h1>
+              <p className="text-sm text-kumo-subtle">
+                <time dateTime={data.created_at}>{formatDateTime(data.created_at)}</time>
+                {' · '}
+                {data.model_used}
+                {' · '}
+                <span
+                  title={`${formatTokens(data.prompt_tokens)} tokens in, ${formatTokens(data.completion_tokens)} out${data.reasoning_tokens ? ` (${formatTokens(data.reasoning_tokens)} reasoning)` : ''}`}
+                >
+                  {money(data)}
+                </span>
               </p>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" icon={<Copy />} onClick={() => void copy()}>
-                {copied ? 'Copied' : 'Copy Markdown'}
-              </Button>
-              <Button size="sm" variant="secondary" icon={<DownloadSimple />} onClick={download}>
-                Download
-              </Button>
-              <Button size="sm" variant="secondary-destructive" icon={<Trash />} onClick={() => void remove()}>
-                Delete
-              </Button>
-            </div>
-          </header>
-          {actionError && <Banner variant="error" title="Something went wrong" description={actionError} />}
-
-          <article className="rounded-xl border border-kumo-line bg-kumo-base p-5 sm:p-8">
+              {data.truncated && (
+                <p className="flex items-start gap-2 text-sm text-kumo-warning">
+                  <AlertIcon size={16} className="mt-0.5 shrink-0" />
+                  The model stopped before it finished, so the end of this report may be missing.
+                </p>
+              )}
+            </header>
             <ZenMarkdown text={data.response_text} />
           </article>
 
           {data.follow_ups.length > 0 && (
-            <section>
-              <h2 className="mb-2 text-lg font-semibold text-kumo-strong">Follow-ups</h2>
-              <ul className="list-disc pl-6 text-sm">
+            <section aria-labelledby="zen-followups" className="flex flex-col gap-3">
+              <h2 id="zen-followups" className="text-lg font-semibold text-kumo-strong">
+                Follow-ups
+              </h2>
+              <ul className="divide-y divide-kumo-line overflow-hidden rounded-xl bg-kumo-base ring ring-kumo-line">
                 {data.follow_ups.map((f) => (
-                  <li key={f.id}>
-                    <Link href={`/admin/zen/responses/${f.id}`} className="text-kumo-link underline">
+                  <li key={f.id} className="group relative flex flex-col gap-0.5 px-5 py-4 transition-colors hover:bg-kumo-tint sm:px-6">
+                    <Link
+                      href={`/admin/zen/responses/${f.id}`}
+                      className="font-medium text-kumo-strong after:absolute after:inset-0 after:content-[''] group-hover:underline"
+                    >
                       {f.prompt_summary}
-                    </Link>{' '}
-                    <span className="text-kumo-subtle">({formatDateTime(f.created_at)})</span>
+                    </Link>
+                    <span className="text-xs text-kumo-subtle">{formatDateTime(f.created_at)}</span>
                   </li>
                 ))}
               </ul>
@@ -179,26 +219,28 @@ export default function ZenResponse() {
           )}
 
           {isStats && (
-            <LayerCard>
-              <LayerCard.Secondary className="flex items-center gap-2 font-medium">
-                <MagnifyingGlass size={18} /> Dig deeper
-              </LayerCard.Secondary>
-              <LayerCard.Primary className="flex flex-col gap-3">
-                {run ? (
-                  <DeepDiveRun jobId={run.id} startedAt={run.startedAt} onEnd={() => setRun(null)} />
-                ) : (
-                  <>
-                    <p className="text-sm text-kumo-subtle">Run a deep dive on one thread from this report, with fresh data. Leave the focus empty to let the model pick the biggest open question.</p>
-                    <InputArea label="Focus (optional)" value={focus} onValueChange={setFocus} rows={2} placeholder="e.g. Is the Spotify dip real?" />
-                    <div>
-                      <Button variant="primary" loading={busy} onClick={() => void startDeepDive()}>
-                        Start deep dive
-                      </Button>
-                    </div>
-                  </>
-                )}
-              </LayerCard.Primary>
-            </LayerCard>
+            <section aria-labelledby="zen-dig" className="flex flex-col gap-4 rounded-xl bg-kumo-elevated p-5 ring ring-kumo-hairline sm:p-6">
+              <div className="flex flex-col gap-1">
+                <h2 id="zen-dig" className="text-lg font-semibold text-kumo-strong">
+                  Dig deeper
+                </h2>
+                <p className="text-sm text-kumo-subtle">
+                  Follow one thread from this report into fresh data. Leave the focus empty and Zen picks the biggest open question.
+                </p>
+              </div>
+              {run ? (
+                <DeepDiveRun jobId={run.id} startedAt={run.startedAt} onEnd={() => setRun(null)} />
+              ) : (
+                <>
+                  <InputArea label="Focus (optional)" value={focus} onValueChange={setFocus} rows={2} placeholder="e.g. Is the Spotify dip real?" />
+                  <div className="flex justify-end">
+                    <Button variant="primary" loading={busy} onClick={() => void startDeepDive()}>
+                      Start deep dive
+                    </Button>
+                  </div>
+                </>
+              )}
+            </section>
           )}
         </>
       )}

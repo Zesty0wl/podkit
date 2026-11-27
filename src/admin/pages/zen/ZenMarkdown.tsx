@@ -5,41 +5,45 @@ import { markdownToTree, type MdNode, type StatItem } from '../../../shared/zen-
 
 const ZenChart = lazy(() => import('./ZenChart'));
 
+// Typeset for reading: 17 px body on a ~70-character measure, clear heading steps, quiet tables.
 const CLASSES: Partial<Record<string, string>> = {
-  p: 'my-3 leading-relaxed',
-  h2: 'mt-8 mb-3 text-xl font-semibold text-kumo-strong first:mt-0',
-  h3: 'mt-6 mb-2 text-lg font-semibold text-kumo-strong',
-  h4: 'mt-5 mb-2 font-semibold text-kumo-strong',
-  h5: 'mt-4 mb-1 font-semibold',
-  ul: 'my-3 list-disc space-y-1 pl-6',
-  ol: 'my-3 list-decimal space-y-1 pl-6',
-  li: 'leading-relaxed',
-  blockquote: 'my-4 border-l-2 border-kumo-line pl-4 text-kumo-subtle',
-  hr: 'my-6 border-kumo-line',
-  table: 'w-full border-collapse text-sm',
-  th: 'border-b border-kumo-line px-3 py-2 text-left font-semibold whitespace-nowrap',
-  td: 'border-b border-kumo-hairline px-3 py-2 align-top',
-  code: 'rounded bg-kumo-recessed px-1 py-0.5 font-mono text-[0.9em]',
+  p: 'my-4',
+  h1: 'mt-12 mb-4 text-3xl font-semibold tracking-tight text-kumo-strong first:mt-0',
+  h2: 'mt-12 mb-4 text-2xl font-semibold tracking-tight text-kumo-strong first:mt-0',
+  h3: 'mt-9 mb-3 text-xl font-semibold text-kumo-strong first:mt-0',
+  h4: 'mt-7 mb-2 text-[17px] font-semibold text-kumo-strong',
+  h5: 'mt-6 mb-2 font-semibold text-kumo-strong',
+  ul: 'my-4 list-disc space-y-2 pl-6 marker:text-kumo-subtle',
+  ol: 'my-4 list-decimal space-y-2 pl-6 marker:text-kumo-subtle',
+  li: 'pl-1',
+  blockquote: 'my-6 border-l-2 border-kumo-line pl-5 text-kumo-subtle',
+  hr: 'my-10 border-kumo-line',
+  table: 'w-full border-collapse text-[15px] leading-normal tabular-nums [&_tbody_tr:last-child_td]:border-0',
+  th: 'border-b border-kumo-line px-3 py-2.5 text-left text-sm font-medium whitespace-nowrap text-kumo-subtle',
+  td: 'border-b border-kumo-line px-3 py-2.5 align-top',
+  code: 'rounded bg-kumo-recessed px-1 py-0.5 font-mono text-[0.85em]',
   strong: 'font-semibold text-kumo-strong',
-  a: 'text-kumo-link underline underline-offset-2',
+  em: 'italic',
+  a: 'text-kumo-link underline decoration-kumo-link/40 underline-offset-2 hover:decoration-kumo-link',
 };
 
+/** Headline figures: label, big number, change and a short note, separated by hairlines rather than boxes. */
 function StatsRow({ items }: { items: StatItem[] }) {
   return (
-    <div className="my-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+    <div className="my-8 grid grid-cols-2 gap-x-6 gap-y-6 border-y border-kumo-line py-6 sm:grid-cols-4">
       {items.map((s, i) => (
-        <div key={i} className="rounded-lg border border-kumo-line bg-kumo-elevated p-3">
-          <div className="text-xs text-kumo-subtle">{s.label}</div>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-xl font-semibold tabular-nums text-kumo-strong">{s.value}</span>
+        <div key={i} className="min-w-0">
+          <div className="text-sm text-kumo-subtle">{s.label}</div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
+            <span className="text-2xl leading-tight font-semibold tracking-tight text-kumo-strong tabular-nums">{s.value}</span>
             {s.delta !== null && (
-              <span className={`text-xs font-medium tabular-nums ${s.delta >= 0 ? 'text-kumo-success' : 'text-kumo-danger'}`}>
-                {s.delta >= 0 ? '+' : ''}
-                {Math.round(s.delta * 10) / 10}%
+              <span className={`text-sm font-medium tabular-nums ${s.delta >= 0 ? 'text-kumo-success' : 'text-kumo-danger'}`}>
+                {s.delta >= 0 ? '+' : '−'}
+                {Math.abs(Math.round(s.delta * 10) / 10)}%
               </span>
             )}
           </div>
-          {s.note && <div className="mt-1 text-xs text-kumo-subtle">{s.note}</div>}
+          {s.note && <div className="mt-1 text-sm leading-snug text-kumo-subtle">{s.note}</div>}
         </div>
       ))}
     </div>
@@ -54,13 +58,13 @@ function render(nodes: MdNode[], keyPrefix = ''): ReactNode[] {
         return n.v;
       case 'code':
         return (
-          <pre key={key} className="my-4 overflow-x-auto rounded-lg bg-kumo-recessed p-3 text-sm">
+          <pre key={key} className="my-6 overflow-x-auto rounded-lg bg-kumo-recessed p-4 text-sm leading-relaxed">
             <code>{n.v}</code>
           </pre>
         );
       case 'chart':
         return (
-          <Suspense key={key} fallback={<div className="my-4 h-[280px] animate-pulse rounded-lg bg-kumo-recessed" />}>
+          <Suspense key={key} fallback={<div className="my-8 h-[280px] animate-pulse rounded-lg bg-kumo-recessed" />}>
             <ZenChart spec={n.spec} />
           </Suspense>
         );
@@ -89,7 +93,7 @@ function render(nodes: MdNode[], keyPrefix = ''): ReactNode[] {
             );
           case 'table':
             return (
-              <div key={key} className="my-4 overflow-x-auto rounded-lg border border-kumo-line">
+              <div key={key} className="my-6 overflow-x-auto">
                 <table className={className}>{children}</table>
               </div>
             );
@@ -125,5 +129,5 @@ function render(nodes: MdNode[], keyPrefix = ''): ReactNode[] {
 /** Render a Zen response's Markdown safely, with charts and headline-figure rows. */
 export default function ZenMarkdown({ text, className = '' }: { text: string; className?: string }) {
   const tree = useMemo(() => markdownToTree(text), [text]);
-  return <div className={`text-kumo-default ${className}`}>{render(tree)}</div>;
+  return <div className={`text-[17px] leading-[1.65] text-kumo-default ${className}`}>{render(tree)}</div>;
 }

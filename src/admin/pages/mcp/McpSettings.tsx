@@ -3,25 +3,22 @@
  * snippets and the tools each role gets. Backed by /api/mcp (src/worker/mcp/admin-api.ts).
  */
 import { useMemo, useState } from 'react';
-import { Badge } from '@cloudflare/kumo/components/badge';
 import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Checkbox } from '@cloudflare/kumo/components/checkbox';
 import { ClipboardText } from '@cloudflare/kumo/components/clipboard-text';
 import { CodeBlock } from '@cloudflare/kumo/components/code';
 import { Dialog } from '@cloudflare/kumo/components/dialog';
-import { Empty } from '@cloudflare/kumo/components/empty';
 import { Input } from '@cloudflare/kumo/components/input';
-import { LayerCard } from '@cloudflare/kumo/components/layer-card';
-import { Loader } from '@cloudflare/kumo/components/loader';
 import { Select } from '@cloudflare/kumo/components/select';
 import { Switch } from '@cloudflare/kumo/components/switch';
-import { Table } from '@cloudflare/kumo/components/table';
 import { Tabs } from '@cloudflare/kumo/components/tabs';
-import { CheckIcon, CopyIcon, KeyIcon, PlusIcon, TrashIcon, XIcon } from '@phosphor-icons/react';
+import { CheckIcon, CopyIcon, TrashIcon, XIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
+import { ErrorState, Loading, PageHeader } from '../../components/ui';
+import { Disclosure, SettingsGroup, SettingsPage, StatusPanel, When, ago, fullDate } from '../integrations/settings-ui';
 
 type Role = 'admin' | 'editor' | 'report';
 
@@ -54,11 +51,6 @@ interface McpInfo {
 
 const ROLE_LABEL: Record<Role, string> = { admin: 'Admin', editor: 'Editor', report: 'Reporter' };
 
-const when = (iso: string | null) =>
-  iso
-    ? new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
-    : 'Never';
-
 function fill(template: string, endpoint: string, token: string): string {
   return template.replaceAll('{{endpoint}}', endpoint).replaceAll('{{token}}', token);
 }
@@ -68,8 +60,7 @@ function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) 
   return (
     <Button
       variant="secondary"
-      size="sm"
-      icon={done ? CheckIcon : CopyIcon}
+      icon={done ? <CheckIcon size={16} /> : <CopyIcon size={16} />}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text);
@@ -93,15 +84,13 @@ function ClientSnippets({ clients, endpoint, token }: { clients: McpClient[]; en
   return (
     <div className="flex flex-col gap-3">
       <div className="overflow-x-auto">
-        <Tabs variant="segmented" size="sm" value={current.id} onValueChange={setTab} tabs={clients.map((c) => ({ value: c.id, label: c.label }))} />
+        <Tabs variant="segmented" value={current.id} onValueChange={setTab} tabs={clients.map((c) => ({ value: c.id, label: c.label }))} />
       </div>
-      <div className="relative min-w-0">
-        <div className="overflow-x-auto rounded-md text-sm">
-          <CodeBlock code={code} lang={current.lang} />
-        </div>
-        <div className="mt-2 flex justify-end">
-          <CopyButton text={code} />
-        </div>
+      <div className="min-w-0 overflow-x-auto rounded-lg text-sm [&_pre]:break-all [&_pre]:whitespace-pre-wrap">
+        <CodeBlock code={code} lang={current.lang} />
+      </div>
+      <div className="flex justify-end">
+        <CopyButton text={code} />
       </div>
     </div>
   );
@@ -165,16 +154,16 @@ function CreateTokenDialog({
     >
       <Dialog size="lg" className="p-6">
         <div className="mb-4 flex items-start justify-between gap-4">
-          <Dialog.Title className="text-xl font-semibold">{created ? 'Token created' : 'Create an access token'}</Dialog.Title>
-          <Dialog.Close render={(p) => <Button {...p} variant="ghost" shape="square" icon={XIcon} aria-label="Close" />} />
+          <Dialog.Title className="text-xl font-semibold text-kumo-strong">{created ? 'Token created' : 'Create an access token'}</Dialog.Title>
+          <Dialog.Close render={(p) => <Button {...p} variant="ghost" shape="square" icon={<XIcon size={16} />} aria-label="Close" title="Close" />} />
         </div>
 
         {created ? (
           <div className="flex flex-col gap-4">
             <Banner variant="alert" title="Copy it now" description="This is the only time the full token is shown. PodKit stores only a hash of it." />
             <ClipboardText text={created.raw} />
-            <p className="text-sm text-kumo-subtle">
-              It acts as <strong>{created.token.user?.username}</strong>
+            <p className="text-base text-kumo-default">
+              It acts as <strong className="font-semibold text-kumo-strong">{created.token.user?.username}</strong>
               {created.token.read_only ? ' with read-only access (analytics only).' : ` with their ${ROLE_LABEL[created.token.user?.role ?? 'report'].toLowerCase()} access.`}
             </p>
             <ClientSnippets clients={info.clients} endpoint={info.endpoint} token={created.raw} />
@@ -190,13 +179,14 @@ function CreateTokenDialog({
               void submit();
             }}
           >
-            <Dialog.Description className="text-sm text-kumo-subtle">
-              A token acts as the user you choose. Reporters get the analytics tools; editors also get episode tools;
-              admins also get podcast settings, YouTube and raw log tools.
+            <Dialog.Description className="text-base text-kumo-subtle">
+              A token acts as the user you choose and gets that user’s tools: reporters see analytics, editors also manage
+              episodes, and admins also change settings and read raw logs.
             </Dialog.Description>
             <Input label="Name" placeholder="e.g. Laptop, office desktop" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
             <Select<number>
               label="Acts as"
+              className="w-full"
               value={owner ?? undefined}
               onValueChange={(v) => setUserId(v as number)}
               renderValue={(v) => {
@@ -247,7 +237,7 @@ function RevokeDialog({ token, onClose, onRevoked }: { token: McpToken | null; o
       }}
     >
       <Dialog size="base" className="p-6">
-        <Dialog.Title className="mb-2 text-lg font-semibold">Revoke “{token?.name}”?</Dialog.Title>
+        <Dialog.Title className="mb-2 text-lg font-semibold text-kumo-strong">Revoke “{token?.name}”?</Dialog.Title>
         <Dialog.Description className="text-sm text-kumo-subtle">
           Clients using this token stop working immediately. This can't be undone; create a new token if you need access again.
         </Dialog.Description>
@@ -283,11 +273,56 @@ function ToolList({ names }: { names: string[] }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {names.map((n) => (
-        <code key={n} className="rounded bg-kumo-tint px-1.5 py-0.5 text-xs">
+        <code key={n} className="rounded-md bg-kumo-recessed px-1.5 py-0.5 text-xs text-kumo-default ring ring-kumo-hairline">
           {n}
         </code>
       ))}
     </div>
+  );
+}
+
+/** Relative date for use mid-sentence ("used just now", "created 3 Oct 2026"). */
+const inline = (iso: string) => ago(iso).replace(/^Just now$/, 'just now');
+
+function TokenRow({ token, onRevoke }: { token: McpToken; onRevoke: () => void }) {
+  const u = token.user;
+  return (
+    <li className="group flex items-start gap-4 px-5 py-4 sm:px-6">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate font-medium text-kumo-strong">{token.name}</span>
+        <span className="text-sm text-kumo-subtle">
+          {u ? (
+            <>
+              Acts as {u.username} ({ROLE_LABEL[u.role]}){token.read_only ? ', read-only' : ''}
+              {!u.is_active && <span className="text-kumo-warning"> · user is inactive, so the token doesn’t work</span>}
+            </>
+          ) : (
+            <span className="text-kumo-warning">Its user was deleted, so the token doesn’t work</span>
+          )}
+        </span>
+        <span className="text-xs text-kumo-subtle">
+          <code className="font-mono">{token.token_prefix}…</code>
+          {' · '}
+          {token.last_used_at ? (
+            <>
+              Used <span title={fullDate(token.last_used_at)}>{inline(token.last_used_at)}</span>
+            </>
+          ) : (
+            'Never used'
+          )}
+          {' · '}Created <span title={fullDate(token.created_at)}>{inline(token.created_at)}</span>
+        </span>
+      </div>
+      <Button
+        variant="ghost"
+        shape="square"
+        icon={<TrashIcon size={16} />}
+        aria-label={`Revoke ${token.name}`}
+        title="Revoke"
+        onClick={onRevoke}
+        className="shrink-0 opacity-70 group-hover:opacity-100 focus-visible:opacity-100"
+      />
+    </li>
   );
 }
 
@@ -299,21 +334,13 @@ export default function McpSettings() {
   const [toggleError, setToggleError] = useState<string | null>(null);
 
   const toolCount = useMemo(() => (info ? Object.values(info.tool_groups).reduce((n, g) => n + g.length, 0) : 0), [info]);
+  const lastUsed = useMemo(
+    () => (info?.tokens ?? []).map((t) => t.last_used_at).filter((x): x is string => !!x).sort().pop() ?? null,
+    [info],
+  );
 
-  if (loading && !info) {
-    return (
-      <div className="flex justify-center p-12">
-        <Loader />
-      </div>
-    );
-  }
-  if (error || !info) {
-    return (
-      <div className="p-6">
-        <Banner variant="error" title="Couldn't load the MCP settings" description={error?.message ?? 'Unknown error'} />
-      </div>
-    );
-  }
+  if (loading && !info) return <Loading />;
+  if (error || !info) return <ErrorState error={error} retry={reload} />;
 
   const toggle = async (enabled: boolean) => {
     setToggling(true);
@@ -329,138 +356,105 @@ export default function McpSettings() {
   };
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6 p-4 sm:p-6">
-      <header>
-        <h1 className="text-2xl font-semibold">MCP server</h1>
-        <p className="mt-1 text-kumo-subtle">
-          Let AI assistants read your analytics and create, edit and publish episodes through the Model Context Protocol.
-        </p>
-      </header>
-
-      <LayerCard>
-        <LayerCard.Secondary>Server</LayerCard.Secondary>
-        <LayerCard.Primary className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <Switch label="Enable MCP server" checked={info.enabled} disabled={toggling} onCheckedChange={(v: boolean) => void toggle(v)} />
-            <Badge variant={info.enabled ? 'success' : 'secondary'}>{info.enabled ? 'On' : 'Off'}</Badge>
-          </div>
-          {toggleError && <Banner variant="error" title="Couldn't change the setting" description={toggleError} />}
-          <div className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium">Endpoint (Streamable HTTP)</span>
-            <ClipboardText text={info.endpoint} size="base" />
-            <p className="text-sm text-kumo-subtle">
-              Protocol versions {info.protocol_versions.join(', ')}. Requests need an <code>Authorization: Bearer pk_…</code> header.
-              {!info.enabled && ' The endpoint answers 404 until the server is enabled.'}
-            </p>
-          </div>
-        </LayerCard.Primary>
-      </LayerCard>
-
-      <LayerCard>
-        <LayerCard.Secondary className="flex items-center justify-between gap-3">
-          <span>Access tokens</span>
-          <Button variant="primary" size="sm" icon={PlusIcon} onClick={() => setCreating(true)}>
-            Create token
-          </Button>
-        </LayerCard.Secondary>
-        <LayerCard.Primary className="p-0">
-          {info.tokens.length === 0 ? (
-            <Empty
-              size="sm"
-              icon={<KeyIcon size={28} />}
-              title="No tokens yet"
-              description="Create a token for each AI client. You can revoke it at any time."
-              className="py-8"
-            />
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <Table.Header>
-                  <Table.Row>
-                    <Table.Head>Name</Table.Head>
-                    <Table.Head>Acts as</Table.Head>
-                    <Table.Head>Access</Table.Head>
-                    <Table.Head>Token</Table.Head>
-                    <Table.Head>Last used</Table.Head>
-                    <Table.Head>Created</Table.Head>
-                    <Table.Head>
-                      <span className="sr-only">Actions</span>
-                    </Table.Head>
-                  </Table.Row>
-                </Table.Header>
-                <Table.Body>
-                  {info.tokens.map((t) => (
-                    <Table.Row key={t.id}>
-                      <Table.Cell className="font-medium">{t.name}</Table.Cell>
-                      <Table.Cell>
-                        {t.user ? (
-                          <span>
-                            {t.user.username} <span className="text-kumo-subtle">({ROLE_LABEL[t.user.role]})</span>
-                            {!t.user.is_active && (
-                              <Badge className="ml-1" variant="warning">
-                                Inactive
-                              </Badge>
-                            )}
-                          </span>
-                        ) : (
-                          <span className="text-kumo-subtle">Deleted user</span>
-                        )}
-                      </Table.Cell>
-                      <Table.Cell>{t.read_only ? <Badge variant="secondary">Read-only</Badge> : <Badge variant="primary">Role</Badge>}</Table.Cell>
-                      <Table.Cell>
-                        <code className="text-xs">{t.token_prefix}…</code>
-                      </Table.Cell>
-                      <Table.Cell className="whitespace-nowrap text-sm">{when(t.last_used_at)}</Table.Cell>
-                      <Table.Cell className="whitespace-nowrap text-sm">{when(t.created_at)}</Table.Cell>
-                      <Table.Cell className="text-right">
-                        <Button variant="ghost" size="sm" shape="square" icon={TrashIcon} aria-label={`Revoke ${t.name}`} onClick={() => setRevoking(t)} />
-                      </Table.Cell>
-                    </Table.Row>
-                  ))}
-                </Table.Body>
-              </Table>
-            </div>
-          )}
-        </LayerCard.Primary>
-      </LayerCard>
-
-      <LayerCard>
-        <LayerCard.Secondary>Connect a client</LayerCard.Secondary>
-        <LayerCard.Primary className="flex flex-col gap-3">
-          <p className="text-sm text-kumo-subtle">Replace YOUR_TOKEN with a token from above. New tokens show these snippets ready-filled.</p>
-          <ClientSnippets clients={info.clients} endpoint={info.endpoint} token="YOUR_TOKEN" />
-        </LayerCard.Primary>
-      </LayerCard>
-
-      <LayerCard>
-        <LayerCard.Secondary>Tools ({toolCount})</LayerCard.Secondary>
-        <LayerCard.Primary className="flex flex-col gap-4 text-sm">
-          <div className="flex flex-col gap-1.5">
-            <strong>Analytics and episode details (all roles, including read-only tokens)</strong>
-            <ToolList names={info.tool_groups.read} />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <strong>Episodes (editors and admins)</strong>
-            <ToolList names={info.tool_groups.edit} />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <strong>Podcast settings and YouTube (admins)</strong>
-            <ToolList names={info.tool_groups.admin} />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <strong>Raw logs (admins, including read-only admin tokens)</strong>
-            <ToolList names={info.tool_groups.logs} />
-            <p className="text-kumo-subtle">Listener IPs are masked unless the assistant asks for them with include_full_ips.</p>
-          </div>
-          <p className="text-kumo-subtle">
-            Episodes created over MCP start as drafts. Audio is downloaded from a URL you give, and an episode isn't published
-            until its audio has arrived. Download figures include YouTube views when the YouTube integration is on.
+    <SettingsPage
+      header={
+        <PageHeader
+          title="MCP server"
+          description="Let AI assistants read your analytics and create, edit and publish episodes through the Model Context Protocol."
+        />
+      }
+    >
+      <StatusPanel
+        tone={info.enabled ? 'on' : 'off'}
+        title={info.enabled ? 'On' : 'Off'}
+        detail={
+          info.enabled
+            ? 'Assistants with an access token can connect to the endpoint below.'
+            : 'The endpoint answers 404 until you turn the server on. Existing tokens are kept.'
+        }
+        actions={<Switch aria-label="MCP server" checked={info.enabled} disabled={toggling} onCheckedChange={(v: boolean) => void toggle(v)} />}
+        facts={[
+          { label: 'Access tokens', value: String(info.tokens.length) },
+          { label: 'Last used', value: lastUsed ? <When iso={lastUsed} /> : 'Never' },
+          { label: 'Tools', value: String(toolCount) },
+          { label: 'Transport', value: 'Streamable HTTP' },
+        ]}
+      >
+        <div className="flex flex-col gap-2">
+          <span className="text-sm font-medium text-kumo-strong">Endpoint</span>
+          <ClipboardText text={info.endpoint} />
+          <p className="text-sm text-kumo-subtle">
+            Requests need an <code className="font-mono text-[0.9em]">Authorization: Bearer pk_…</code> header. Protocol versions{' '}
+            {info.protocol_versions.join(', ')}.
           </p>
-        </LayerCard.Primary>
-      </LayerCard>
+        </div>
+      </StatusPanel>
+      {toggleError && <Banner variant="error" title="Couldn't change the setting" description={toggleError} />}
+
+      <SettingsGroup
+        title="Access tokens"
+        description="One token per assistant or computer, so you can revoke each on its own."
+        actions={
+          info.tokens.length > 0 && (
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              Create token
+            </Button>
+          )
+        }
+      >
+        {info.tokens.length === 0 ? (
+          <div className="flex flex-col items-start gap-3 px-5 py-6 sm:px-6">
+            <p className="text-base text-kumo-default">No tokens yet. Create one for each AI client you want to connect.</p>
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              Create token
+            </Button>
+          </div>
+        ) : (
+          <ul className="divide-y divide-kumo-line">
+            {info.tokens.map((t) => (
+              <TokenRow key={t.id} token={t} onRevoke={() => setRevoking(t)} />
+            ))}
+          </ul>
+        )}
+      </SettingsGroup>
+
+      <SettingsGroup title="Connect a client" description="Replace YOUR_TOKEN with a token. New tokens show these snippets ready-filled.">
+        <div className="px-5 py-4 sm:px-6">
+          <ClientSnippets clients={info.clients} endpoint={info.endpoint} token="YOUR_TOKEN" />
+        </div>
+      </SettingsGroup>
+
+      <Disclosure summary={`Tools each role gets (${toolCount})`}>
+        <div className="flex flex-col gap-5">
+          <ToolGroup title="Analytics and episode details" who="All roles, including read-only tokens" names={info.tool_groups.read} />
+          <ToolGroup title="Episodes" who="Editors and admins" names={info.tool_groups.edit} />
+          <ToolGroup title="Podcast settings and YouTube" who="Admins" names={info.tool_groups.admin} />
+          <ToolGroup
+            title="Raw logs"
+            who="Admins, including read-only admin tokens. Listener IPs are masked unless the assistant asks for them with include_full_ips."
+            names={info.tool_groups.logs}
+          />
+          <p className="text-kumo-subtle">
+            Episodes created over MCP start as drafts. Audio is downloaded from a URL you give, and an episode isn’t published until its audio has
+            arrived. Download figures include YouTube views when the YouTube integration is on.
+          </p>
+        </div>
+      </Disclosure>
 
       <CreateTokenDialog open={creating} onOpenChange={setCreating} info={info} onCreated={() => void reload()} />
       <RevokeDialog token={revoking} onClose={() => setRevoking(null)} onRevoked={() => void reload()} />
+    </SettingsPage>
+  );
+}
+
+function ToolGroup({ title, who, names }: { title: string; who: string; names: string[] }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <h3 className="font-medium text-kumo-strong">{title}</h3>
+        <p className="text-kumo-subtle">{who}</p>
+      </div>
+      <ToolList names={names} />
     </div>
   );
 }

@@ -1,22 +1,24 @@
-/** YouTube analytics: Google OAuth client, channel connection, sync and video-to-episode mapping. */
+/** YouTube analytics: channel status, video-to-episode mapping, Google OAuth client and data rules. */
 import { useEffect, useMemo, useState } from 'react';
-import { Badge } from '@cloudflare/kumo/components/badge';
 import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { ClipboardText } from '@cloudflare/kumo/components/clipboard-text';
+import { Empty } from '@cloudflare/kumo/components/empty';
 import { Input } from '@cloudflare/kumo/components/input';
 import { SensitiveInput } from '@cloudflare/kumo/components/sensitive-input';
 import { Switch } from '@cloudflare/kumo/components/switch';
 import { Table } from '@cloudflare/kumo/components/table';
-import { ArrowsClockwise, YoutubeLogo } from '@phosphor-icons/react';
+import { Tabs } from '@cloudflare/kumo/components/tabs';
+import { SearchIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
 import { setSearchParams, useSearchParams } from '../../lib/router';
-import { ErrorState, Loading, NativeSelect, PageHeader, Section } from '../../components/ui';
-import { formatDate, formatDateTime, formatDuration, formatNumber } from '../../components/format';
+import { ErrorState, Loading, NativeSelect, PageHeader } from '../../components/ui';
+import { formatDate, formatDuration, formatNumber } from '../../components/format';
 import { notify } from '../../components/toast';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { JobProgress } from '../../components/JobProgress';
+import { Disclosure, GroupActions, SettingsGroup, SettingsPage, SettingsRow, StatusPanel, When, type Tone } from '../integrations/settings-ui';
 
 interface Video {
   video_id: string;
@@ -52,6 +54,10 @@ interface YouTubeData {
   rules: { sync_interval_hours: number; auth_check_hours: number; auth_lost_purge_days: number; resync_days: number; min_auto_match_seconds: number };
 }
 
+type Filter = 'all' | 'mapped' | 'unmapped';
+
+const MATCH_LABEL: Record<string, string> = { auto: 'Matched automatically', manual: 'Chosen by hand', ignored: 'Ignored' };
+
 function VideoMapSelect({ video, options, onChanged }: { video: Video; options: { value: string; label: string }[]; onChanged: (v: Video) => void }) {
   const current = video.episode_id ? String(video.episode_id) : video.match_source === 'ignored' ? 'ignore' : 'none';
   const [busy, setBusy] = useState(false);
@@ -59,7 +65,7 @@ function VideoMapSelect({ video, options, onChanged }: { video: Video; options: 
     <NativeSelect
       label={`Episode for ${video.title}`}
       value={current}
-      className={`w-full min-w-56 max-w-sm ${busy ? 'opacity-60' : ''}`}
+      className={`w-full min-w-48 ${busy ? 'opacity-60' : ''} ${current === 'none' || current === 'ignore' ? 'text-kumo-subtle' : ''}`}
       options={options}
       onChange={async (v) => {
         setBusy(true);
@@ -76,6 +82,115 @@ function VideoMapSelect({ video, options, onChanged }: { video: Video; options: 
   );
 }
 
+function Videos({ data, setData, jobRunning, reload }: { data: YouTubeData; setData: (d: YouTubeData) => void; jobRunning: boolean; reload: () => void }) {
+  const [filter, setFilter] = useState<Filter>('all');
+  const [query, setQuery] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const episodeOptions = useMemo(
+    () => [
+      { value: 'none', label: 'Not counted' },
+      { value: 'ignore', label: 'Ignore (never auto-match)' },
+      ...data.episodes.map((e) => ({ value: String(e.id), label: e.title })),
+    ],
+    [data.episodes],
+  );
+  const q = query.trim().toLowerCase();
+  const videos = data.videos.filter(
+    (v) => (filter === 'mapped' ? v.episode_id : filter === 'unmapped' ? !v.episode_id : true) && (!q || v.title.toLowerCase().includes(q)),
+  );
+  const unmapped = data.videos.length - data.mapped_count;
+  const PAGE = 25;
+  const shown = showAll || q ? videos : videos.slice(0, PAGE);
+
+  return (
+    <section aria-labelledby="yt-videos" className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h2 id="yt-videos" className="text-lg font-semibold text-kumo-strong">
+          Videos and episodes
+        </h2>
+        <p className="max-w-2xl text-sm text-kumo-subtle">
+          Only views of videos linked to an episode are counted. Changing a link moves that video’s imported views to the new episode, or removes
+          them.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Tabs
+          variant="segmented"
+          value={filter}
+          onValueChange={(v) => setFilter(v as Filter)}
+          tabs={[
+            { value: 'all', label: `All ${data.videos.length}` },
+            { value: 'mapped', label: `Counted ${data.mapped_count}` },
+            { value: 'unmapped', label: `Not counted ${unmapped}` },
+          ]}
+        />
+        <div className="relative w-full sm:w-64">
+          <SearchIcon size={16} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-kumo-subtle" />
+          <Input aria-label="Search videos" placeholder="Search videos" value={query} onChange={(e) => setQuery(e.target.value)} className="w-full pl-8" />
+        </div>
+      </div>
+      {videos.length === 0 ? (
+        <Empty title="No videos match" description={q ? 'Try a different search.' : 'Nothing in this view yet.'} />
+      ) : (
+        <div className="overflow-x-auto rounded-xl bg-kumo-base ring ring-kumo-line">
+          <Table>
+            <Table.Header>
+              <Table.Row>
+                <Table.Head>Video</Table.Head>
+                <Table.Head className="text-right">Views</Table.Head>
+                <Table.Head>Counts towards</Table.Head>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {shown.map((v) => (
+                <Table.Row key={v.video_id}>
+                  <Table.Cell className="max-w-md min-w-56 py-3">
+                    <a
+                      href={`https://www.youtube.com/watch?v=${encodeURIComponent(v.video_id)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="line-clamp-2 font-medium text-kumo-strong hover:underline"
+                      title={v.title}
+                    >
+                      {v.title}
+                    </a>
+                    <span className="mt-0.5 block text-xs text-kumo-subtle tabular-nums">
+                      {formatDate(v.published_at)} · {formatDuration(v.duration_seconds)}
+                      {v.episode_id && MATCH_LABEL[v.match_source] ? ` · ${MATCH_LABEL[v.match_source]}` : ''}
+                      {!v.episode_id && v.match_source === 'ignored' ? ' · Ignored' : ''}
+                    </span>
+                  </Table.Cell>
+                  <Table.Cell className={`text-right tabular-nums ${v.total_views ? '' : 'text-kumo-subtle'}`}>{formatNumber(v.total_views)}</Table.Cell>
+                  <Table.Cell className="w-[22rem] max-w-sm">
+                    <VideoMapSelect
+                      video={v}
+                      options={episodeOptions}
+                      onChanged={(nv) => {
+                        setData({ ...data, videos: data.videos.map((x) => (x.video_id === nv.video_id ? nv : x)) });
+                        if (nv.episode_id && !jobRunning) reload();
+                      }}
+                    />
+                  </Table.Cell>
+                </Table.Row>
+              ))}
+            </Table.Body>
+          </Table>
+          {shown.length < videos.length && (
+            <div className="flex items-center justify-between gap-3 border-t border-kumo-line px-4 py-3">
+              <span className="text-sm text-kumo-subtle">
+                Showing {shown.length} of {videos.length}
+              </span>
+              <Button variant="secondary" onClick={() => setShowAll(true)}>
+                Show all
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function YouTube() {
   const { data, error, loading, reload, setData } = useApi<YouTubeData>('/api/youtube');
   const params = useSearchParams();
@@ -85,7 +200,6 @@ export default function YouTube() {
   const [enabled, setEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | 'mapped' | 'unmapped'>('all');
 
   useEffect(() => {
     if (!data) return;
@@ -103,19 +217,12 @@ export default function YouTube() {
     if (connected || err) setSearchParams({ connected: null, error: null });
   }, [params]);
 
-  const episodeOptions = useMemo(
-    () => [
-      { value: 'none', label: 'Not counted' },
-      { value: 'ignore', label: 'Ignore (never auto-match)' },
-      ...(data?.episodes ?? []).map((e) => ({ value: String(e.id), label: e.title })),
-    ],
-    [data?.episodes],
-  );
-
   if (loading && !data) return <Loading />;
   if (error || !data) return <ErrorState error={error} retry={reload} />;
   const s = data.settings;
   const rules = data.rules;
+  const dirty = clientId !== s.client_id || secret.trim() !== '' || enabled !== s.enabled;
+  const hasClient = !!s.client_id && s.has_secret;
 
   const save = async () => {
     setSaving(true);
@@ -150,6 +257,15 @@ export default function YouTube() {
     }
   };
 
+  const fullReimport = async () => {
+    const ok = await ask({
+      title: 'Re-import every video’s full history?',
+      description: 'This replaces the imported views of every counted video with a fresh copy from YouTube. It can take a few minutes.',
+      confirmLabel: 'Re-import',
+    });
+    if (ok) void sync(true);
+  };
+
   const disconnect = async () => {
     const ok = await ask({
       title: 'Disconnect YouTube?',
@@ -167,221 +283,230 @@ export default function YouTube() {
     }
   };
 
-  const videos = data.videos.filter((v) => (filter === 'mapped' ? v.episode_id : filter === 'unmapped' ? !v.episode_id : true));
+  // ---- Status summary --------------------------------------------------------------------------
+  let tone: Tone;
+  let title: string;
+  let detail: React.ReactNode;
+  let actions: React.ReactNode = null;
+  if (s.connected && s.auth_lost_at) {
+    tone = 'error';
+    title = 'Access lost';
+    detail = `Google no longer accepts PodKit’s access. Reconnect within ${rules.auth_lost_purge_days} days of losing access or the imported views are deleted.`;
+    actions = (
+      <Button variant="primary" onClick={() => void connect()}>
+        Reconnect
+      </Button>
+    );
+  } else if (s.connected) {
+    tone = s.last_error ? 'error' : s.enabled ? 'on' : 'paused';
+    title = s.channel_title || 'Connected';
+    detail = s.enabled
+      ? `Views are imported every ${rules.sync_interval_hours} hours and counted as downloads from a “YouTube” client.`
+      : 'Connected, but automatic importing is off. Turn it on in Settings below, or sync by hand.';
+    actions = (
+      <>
+        <Button variant="secondary" disabled={!!jobId} onClick={() => void fullReimport()}>
+          Full re-import
+        </Button>
+        <Button variant="primary" disabled={!!jobId} onClick={() => void sync(false)}>
+          Sync now
+        </Button>
+      </>
+    );
+  } else if (hasClient) {
+    tone = 'off';
+    title = 'Not connected';
+    detail = 'Sign in with the Google account that owns the channel. PodKit only asks for read-only access.';
+    actions = (
+      <Button variant="primary" onClick={() => void connect()}>
+        Connect YouTube channel
+      </Button>
+    );
+  } else {
+    tone = 'off';
+    title = 'Not set up';
+    detail = 'Create a Google OAuth client, add its ID and secret below, then connect your channel.';
+  }
+
+  const setup = (
+    <ol className="list-decimal space-y-1.5 pl-5">
+      <li>
+        In{' '}
+        <a href="https://console.cloud.google.com/apis/library" target="_blank" rel="noreferrer" className="text-kumo-link hover:underline">
+          Google Cloud Console
+        </a>
+        , enable the YouTube Data API v3 and the YouTube Analytics API.
+      </li>
+      <li>Configure the OAuth consent screen and add yourself as a test user, or publish the app so tokens don’t expire after 7 days.</li>
+      <li>Create an OAuth client ID of type Web application, with the redirect URI shown in Settings.</li>
+      <li>Paste the client ID and secret into Settings, save, then connect.</li>
+    </ol>
+  );
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <SettingsPage
+      wide
+      header={<PageHeader title="YouTube" description="Import YouTube views into your stats, counted as downloads from a “YouTube” client." />}
+    >
       {confirmEl}
-      <PageHeader
-        title="YouTube"
-        description='Import YouTube views into your stats, counted as downloads from a "YouTube" client.'
-        actions={
-          s.connected && (
-            <>
-              <Button variant="primary" icon={ArrowsClockwise} disabled={!!jobId} onClick={() => void sync(false)}>
-                Sync now
-              </Button>
-              <Button variant="secondary" disabled={!!jobId} title="Re-import every mapped video's full history" onClick={() => void sync(true)}>
-                Full re-import
-              </Button>
-            </>
-          )
+      <StatusPanel
+        tone={tone}
+        title={title}
+        detail={detail}
+        actions={actions}
+        facts={
+          s.connected
+            ? [
+                { label: 'Last sync', value: s.last_sync_at ? <When iso={s.last_sync_at} /> : 'Never' },
+                { label: 'Videos counted', value: `${formatNumber(data.mapped_count)} of ${formatNumber(data.videos.length)}` },
+                { label: 'Views imported', value: formatNumber(data.imported_views) },
+                { label: 'Automatic import', value: s.enabled ? `Every ${rules.sync_interval_hours} hours` : 'Off' },
+              ]
+            : undefined
         }
-      />
-      <div className="space-y-4">
-        {jobId && (
-          <Section>
-            <JobProgress
-              jobId={jobId}
-              label="YouTube sync"
-              onDone={(j) => {
-                setJobId(null);
-                if (j.status === 'done') notify.success('YouTube sync finished');
-                void reload();
-              }}
-            />
-          </Section>
-        )}
-        {s.last_error && (
-          <Banner
-            variant="error"
-            title={`Last sync failed${s.last_error_at ? ` (${formatDateTime(s.last_error_at)})` : ''}`}
-            description={s.auth_lost_at ? `${s.last_error} Stored YouTube data is deleted ${rules.auth_lost_purge_days} days after access was lost unless you reconnect.` : s.last_error}
+      >
+        {jobId ? (
+          <JobProgress
+            jobId={jobId}
+            label="Syncing with YouTube"
+            onDone={(j) => {
+              setJobId(null);
+              if (j.status === 'done') notify.success('YouTube sync finished');
+              void reload();
+            }}
           />
-        )}
-      </div>
+        ) : s.connected && s.last_sync_result && !s.last_error ? (
+          <p className="text-sm text-kumo-subtle">{s.last_sync_result}</p>
+        ) : null}
+      </StatusPanel>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-5">
-        <div className="space-y-6 lg:col-span-3">
-          <Section title={<span className="flex items-center gap-2"><YoutubeLogo size={20} weight="fill" /> YouTube Analytics</span>}>
-            <Switch label={`Import YouTube views every ${rules.sync_interval_hours} hours`} checked={enabled} onCheckedChange={(v: boolean) => setEnabled(v)} />
-            <Input label="Google OAuth client ID" value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="1234-abc.apps.googleusercontent.com" autoComplete="off" />
+      {s.last_error && (
+        <Banner
+          variant="error"
+          title="The last sync failed"
+          description={
+            <>
+              {s.last_error}
+              {s.last_error_at && (
+                <>
+                  {' '}
+                  (<When iso={s.last_error_at} />)
+                </>
+              )}
+            </>
+          }
+        />
+      )}
+
+      {!s.connected && (
+        <Disclosure summary="How to set up YouTube" defaultOpen={!hasClient}>
+          {setup}
+        </Disclosure>
+      )}
+
+      {data.videos.length > 0 && <Videos data={data} setData={setData} jobRunning={!!jobId} reload={() => void reload()} />}
+
+      <div className="flex w-full max-w-3xl flex-col gap-8">
+        <SettingsGroup title="Settings">
+          <SettingsRow
+            label="Import views automatically"
+            htmlFor="yt-enabled"
+            help={`Every ${rules.sync_interval_hours} hours. With this off, PodKit still checks access and refreshes video details every ${rules.auth_check_hours} hours.`}
+          >
+            <Switch id="yt-enabled" checked={enabled} onCheckedChange={(v: boolean) => setEnabled(v)} />
+          </SettingsRow>
+          <SettingsRow label="OAuth client ID" htmlFor="yt-client" field help="From your Google Cloud project.">
+            <Input
+              id="yt-client"
+              aria-label="Google OAuth client ID"
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+              placeholder="1234-abc.apps.googleusercontent.com"
+              autoComplete="off"
+            />
+          </SettingsRow>
+          <SettingsRow label="OAuth client secret" htmlFor="yt-secret" field help={s.has_secret ? 'Saved. Leave blank to keep it.' : 'Stored encrypted.'}>
             <SensitiveInput
-              label="Google OAuth client secret"
+              id="yt-secret"
+              aria-label="Google OAuth client secret"
               value={secret}
               onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSecret(e.target.value)}
-              placeholder={s.has_secret ? 'Saved. Leave blank to keep it.' : 'GOCSPX-…'}
+              placeholder={s.has_secret ? 'Saved' : 'GOCSPX-…'}
               autoComplete="new-password"
             />
-            <div className="space-y-1.5">
-              <span className="text-sm font-medium">Authorised redirect URI</span>
-              <ClipboardText text={data.redirect_uri} />
-              <p className="text-xs text-kumo-subtle">Add this exact URI to the OAuth client in Google Cloud Console.</p>
-            </div>
-            {s.client_id && (
-              <div className="space-y-1.5">
-                <span className="text-sm font-medium">Consent screen links</span>
-                <p className="text-xs text-kumo-subtle">Application home page</p>
-                <ClipboardText text={data.homepage_url} />
-                <p className="text-xs text-kumo-subtle">
-                  Privacy policy (
-                  <a href={data.privacy_url} target="_blank" rel="noreferrer" className="text-kumo-link underline">
-                    view
+          </SettingsRow>
+          <SettingsRow label="Authorised redirect URI" help="Add this exact URI to the OAuth client in Google Cloud Console." stacked>
+            <ClipboardText text={data.redirect_uri} />
+          </SettingsRow>
+          <GroupActions dirty={dirty}>
+            <Button variant="primary" loading={saving} disabled={!dirty} onClick={() => void save()}>
+              Save changes
+            </Button>
+          </GroupActions>
+        </SettingsGroup>
+
+        {s.client_id && (
+          <SettingsGroup
+            title="Consent screen"
+            description="Google asks for these links on the OAuth consent screen. Add the domain to its authorised domains and verify it in Google Search Console."
+          >
+            <SettingsRow label="Application home page" stacked>
+              <ClipboardText text={data.homepage_url} />
+            </SettingsRow>
+            <SettingsRow
+              label="Privacy policy"
+              help={
+                <>
+                  Link to it from your website, as Google requires.{' '}
+                  <a href={data.privacy_url} target="_blank" rel="noreferrer" className="text-kumo-link hover:underline">
+                    View the policy
                   </a>
-                  )
-                </p>
-                <ClipboardText text={data.privacy_url} />
-                <p className="text-xs text-kumo-subtle">
-                  Link to the privacy policy from your website, as Google requires. Add the domain to the consent screen's authorised domains and verify it in Google Search Console.
-                </p>
-              </div>
-            )}
-            <div>
-              <Button variant="primary" loading={saving} onClick={() => void save()}>
-                Save
-              </Button>
-            </div>
-          </Section>
+                </>
+              }
+              stacked
+            >
+              <ClipboardText text={data.privacy_url} />
+            </SettingsRow>
+          </SettingsGroup>
+        )}
 
-          <Section title="Channel">
-            {s.connected ? (
-              <>
-                <p className="text-sm">
-                  Connected to <strong>{s.channel_title || 'your channel'}</strong>.
-                </p>
-                <p className="text-sm text-kumo-subtle">
-                  {s.last_sync_at ? `Last sync ${formatDateTime(s.last_sync_at)}: ${s.last_sync_result}` : 'Not synced yet.'}
-                  <br />
-                  {data.mapped_count} video(s) counted towards episodes, {formatNumber(data.imported_views)} view(s) imported.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" onClick={() => void connect()}>
-                    Reconnect
-                  </Button>
-                  <Button variant="secondary-destructive" onClick={() => void disconnect()}>
-                    Disconnect and delete YouTube data
-                  </Button>
-                </div>
-              </>
-            ) : s.client_id && s.has_secret ? (
-              <>
-                <p className="text-sm text-kumo-subtle">Sign in with the Google account that owns the channel. PodKit only asks for read-only access.</p>
-                <div>
-                  <Button variant="primary" icon={YoutubeLogo} onClick={() => void connect()}>
-                    Connect YouTube channel
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <p className="text-sm text-kumo-subtle">Save your OAuth client ID and secret first, then connect the channel here.</p>
-            )}
-          </Section>
-        </div>
-
-        <aside className="space-y-6 lg:col-span-2">
-          <Section title="Setup">
-            <ol className="list-decimal space-y-1.5 pl-5 text-sm text-kumo-subtle">
-              <li>
-                In{' '}
-                <a href="https://console.cloud.google.com/apis/library" target="_blank" rel="noreferrer" className="text-kumo-link underline">
-                  Google Cloud Console
-                </a>
-                , enable the YouTube Data API v3 and the YouTube Analytics API.
-              </li>
-              <li>Configure the OAuth consent screen and add yourself as a test user (or publish the app so tokens don't expire after 7 days).</li>
-              <li>Create an OAuth client ID of type Web application, with the redirect URI shown here.</li>
-              <li>Paste the client ID and secret here, save, then connect.</li>
-            </ol>
-          </Section>
-          <Section title="How views are counted">
-            <ul className="list-disc space-y-1.5 pl-5 text-sm text-kumo-subtle">
-              <li>Each view of a video mapped to an episode counts as one download from the YouTube client, in totals, episode tables and platform charts.</li>
+        <div className="flex flex-col gap-3">
+          {s.connected && <Disclosure summary="How to set up YouTube">{setup}</Disclosure>}
+          <Disclosure summary="How views are counted">
+            <ul className="list-disc space-y-1.5 pl-5">
+              <li>Each view of a video linked to an episode counts as one download from the YouTube client, in totals, episode tables and platform charts.</li>
               <li>YouTube reports views per day, split by device. Within a day the views are spread evenly across the hours, so hour-of-day charts show YouTube as flat.</li>
-              <li>Countries are shared across each day's views in proportion to the video's country breakdown for the synced period. Cities aren't available.</li>
+              <li>Countries are shared across each day’s views in proportion to the video’s country breakdown for the synced period. Cities aren’t available.</li>
               <li>Yesterday is the newest day imported. Each sync re-imports the last {rules.resync_days} days, because YouTube revises recent figures.</li>
-              <li>Videos under {Math.round(rules.min_auto_match_seconds / 60)} minutes (Shorts, clips) are never auto-matched. Map them by hand if you want them counted.</li>
+              <li>
+                Videos under {Math.round(rules.min_auto_match_seconds / 60)} minutes (Shorts, clips) are never matched automatically. Link them by hand if
+                you want them counted.
+              </li>
             </ul>
-          </Section>
-          <Section title="YouTube data rules">
-            <ul className="list-disc space-y-1.5 pl-5 text-sm text-kumo-subtle">
+          </Disclosure>
+          <Disclosure summary="YouTube data rules">
+            <ul className="list-disc space-y-1.5 pl-5">
               <li>Disconnecting deletes all stored YouTube data straight away.</li>
               <li>If access is revoked from the Google account, the stored data is deleted {rules.auth_lost_purge_days} days later unless you reconnect.</li>
-              <li>With importing switched off, PodKit still re-checks access and refreshes video details every {rules.auth_check_hours} hours.</li>
             </ul>
-          </Section>
-        </aside>
-      </div>
-
-      {data.videos.length > 0 && (
-        <div className="mt-6">
-          <Section
-            title="Videos and episodes"
-            description="Only views of videos mapped to an episode are counted. Changing a mapping moves that video's imported views to the new episode, or removes them."
-            actions={
-              <NativeSelect
-                label="Show"
-                value={filter}
-                onChange={(v) => setFilter(v as typeof filter)}
-                options={[
-                  { value: 'all', label: `All (${data.videos.length})` },
-                  { value: 'mapped', label: `Counted (${data.mapped_count})` },
-                  { value: 'unmapped', label: 'Not counted' },
-                ]}
-              />
-            }
-          >
-            <div className="-mx-5 overflow-x-auto">
-              <Table>
-                <Table.Header>
-                  <Table.Row>
-                    <Table.Head>Video</Table.Head>
-                    <Table.Head>Published</Table.Head>
-                    <Table.Head>Length</Table.Head>
-                    <Table.Head className="text-right">Views imported</Table.Head>
-                    <Table.Head>Counts towards</Table.Head>
-                    <Table.Head>Match</Table.Head>
-                  </Table.Row>
-                </Table.Header>
-                <Table.Body>
-                  {videos.map((v) => (
-                    <Table.Row key={v.video_id}>
-                      <Table.Cell className="max-w-xs">
-                        <a href={`https://www.youtube.com/watch?v=${encodeURIComponent(v.video_id)}`} target="_blank" rel="noreferrer" className="block truncate text-kumo-link hover:underline" title={v.title}>
-                          {v.title}
-                        </a>
-                      </Table.Cell>
-                      <Table.Cell className="whitespace-nowrap">{formatDate(v.published_at)}</Table.Cell>
-                      <Table.Cell className="whitespace-nowrap tabular-nums">{formatDuration(v.duration_seconds)}</Table.Cell>
-                      <Table.Cell className="text-right tabular-nums">{formatNumber(v.total_views)}</Table.Cell>
-                      <Table.Cell>
-                        <VideoMapSelect
-                          video={v}
-                          options={episodeOptions}
-                          onChanged={(nv) => {
-                            setData({ ...data, videos: data.videos.map((x) => (x.video_id === nv.video_id ? nv : x)) });
-                            if (nv.episode_id && !jobId) void reload();
-                          }}
-                        />
-                      </Table.Cell>
-                      <Table.Cell>{v.episode_id ? <Badge variant={v.match_source === 'manual' ? 'blue' : 'neutral'}>{v.match_source}</Badge> : null}</Table.Cell>
-                    </Table.Row>
-                  ))}
-                </Table.Body>
-              </Table>
-            </div>
-          </Section>
+          </Disclosure>
         </div>
-      )}
-    </div>
+
+        {s.connected && (
+          <SettingsGroup>
+            <SettingsRow label="Reconnect" help="Sign in with Google again, for example after changing the OAuth client.">
+              <Button variant="secondary" onClick={() => void connect()}>
+                Reconnect
+              </Button>
+            </SettingsRow>
+            <SettingsRow label="Disconnect" help="Revokes Google access and deletes every imported YouTube view.">
+              <Button variant="secondary-destructive" onClick={() => void disconnect()}>
+                Disconnect
+              </Button>
+            </SettingsRow>
+          </SettingsGroup>
+        )}
+      </div>
+    </SettingsPage>
   );
 }

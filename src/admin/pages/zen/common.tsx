@@ -50,7 +50,7 @@ export function JobProgress({ job, label, startedAt }: { job: JobStatus | null; 
     <div className="flex flex-col gap-2" aria-live="polite">
       <div className="flex items-center gap-2 text-sm">
         {running && <Loader size="sm" />}
-        <span className="font-medium">{label}</span>
+        <span className="font-medium text-kumo-strong">{label}</span>
         {startedAt ? <span className="text-kumo-subtle tabular-nums">{formatElapsed(elapsed)}</span> : null}
       </div>
       <Meter label={job?.message || 'Starting…'} value={pct} customValue={`${pct}%`} />

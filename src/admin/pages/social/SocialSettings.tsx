@@ -1,19 +1,19 @@
 /** Social media settings: Omnipost connection, publishing accounts, default slot, back-catalogue autopilot. */
 import { useEffect, useMemo, useState } from 'react';
-import { Badge } from '@cloudflare/kumo/components/badge';
 import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Input } from '@cloudflare/kumo/components/input';
 import { Select } from '@cloudflare/kumo/components/select';
 import { SensitiveInput } from '@cloudflare/kumo/components/sensitive-input';
 import { Switch } from '@cloudflare/kumo/components/switch';
-import { CheckCircle, Info, XCircle } from '@phosphor-icons/react';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
-import { ErrorState, Loading, PageHeader, Section } from '../../components/ui';
-import { errorMessage, formatDateTime } from '../../components/format';
+import { Link } from '../../lib/router';
+import { ErrorState, Loading, PageHeader, SaveBar } from '../../components/ui';
+import { errorMessage } from '../../components/format';
 import { notify } from '../../components/toast';
 import { useConfirm } from '../../components/ConfirmDialog';
+import { RowValue, SettingsGroup, SettingsPage, SettingsRow, StatusPanel, TestResult, When } from '../integrations/settings-ui';
 
 interface Account {
   id: string;
@@ -47,6 +47,21 @@ const NONE = '__none__';
 
 function accountLabel(a: Account) {
   return a.displayName ? `${a.displayName} (${a.accountName ?? a.id})` : (a.accountName ?? a.id);
+}
+
+/** "Tuesday 1 December at 14:00" in the show's time zone. */
+function slotLabel(iso: string, timeZone: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '–';
+  const day = d.toLocaleDateString('en-GB', { timeZone, weekday: 'long', day: 'numeric', month: 'long' });
+  const time = d.toLocaleTimeString('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' });
+  return `${day} at ${time}`;
+}
+
+/** "X, Bluesky and Threads" */
+function listNames(names: string[]): string {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
 export default function SocialSettings() {
@@ -146,131 +161,195 @@ export default function SocialSettings() {
   if (error || !data) return <ErrorState error={error} retry={reload} />;
   const o = data.omnipost;
 
+  const sameMap = (a: Record<string, string>, b: Record<string, string>) =>
+    [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => (a[k] || '') === (b[k] || ''));
+  const dirty =
+    apiUrl !== o.api_url ||
+    token.trim() !== '' ||
+    enabled !== o.enabled ||
+    !sameMap(selected, o.selected_accounts) ||
+    day !== data.default_day ||
+    time !== data.default_time ||
+    backfill !== data.backfill_enabled;
+
+  const savedNetworks = platforms.filter((p) => o.selected_accounts[p]).map((p) => data.platform_names[p]);
+  const hasAccounts = Object.values(accounts).some((l) => l.length);
+  const nextSlot = slotLabel(data.next_slot.utc, data.timezone);
+
+  const status = !o.configured
+    ? { tone: 'off' as const, title: 'Not connected', detail: 'Add your Omnipost API URL and token below, then test the connection.' }
+    : !o.enabled
+      ? { tone: 'paused' as const, title: 'Publishing is off', detail: 'Omnipost is connected, but PodKit won’t post anything until you turn publishing on.' }
+      : savedNetworks.length === 0
+        ? { tone: 'paused' as const, title: 'No accounts chosen', detail: 'Publishing is on, but no network has an account yet.' }
+        : { tone: 'on' as const, title: 'Publishing', detail: `Episode posts go to ${listNames(savedNetworks)}.` };
+
   return (
-    <div className="mx-auto max-w-5xl">
+    <SettingsPage
+      header={
+        <PageHeader
+          title="Social media"
+          description="Post about new episodes on X, Bluesky, Threads, Facebook and Instagram through Omnipost."
+        />
+      }
+    >
       {confirmEl}
-      <PageHeader title="Social media" description="Publish episode posts to X, Bluesky, Threads, Facebook and Instagram through Omnipost." />
-      {warnings.length > 0 && (
-        <div className="mb-4">
-          <Banner variant="alert" title="Saved with warnings" description={warnings.join(' ')} />
-        </div>
-      )}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
-          <Section
-            title="Omnipost connection"
-            actions={
-              o.configured ? (
-                <Badge variant={o.enabled ? 'success' : 'warning'}>{o.enabled ? 'Enabled' : 'Connected, publishing off'}</Badge>
-              ) : (
-                <Badge variant="neutral">Not configured</Badge>
-              )
-            }
-          >
-            <Input
-              label="API URL"
-              value={apiUrl}
-              onChange={(e) => setApiUrl(e.target.value)}
-              placeholder="https://omnipost.example.com/api/v1"
-              type="url"
-            />
-            <SensitiveInput
-              label="API token"
-              value={token}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setToken(e.target.value)}
-              placeholder={o.token.set ? `Saved (${o.token.hint}). Leave blank to keep it.` : 'omni_…'}
-              autoComplete="off"
-            />
-            <Switch label="Enable publishing" checked={enabled} onCheckedChange={(v: boolean) => setEnabled(v)} />
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" loading={testing} onClick={() => void testConnection()}>
-                Test and refresh accounts
-              </Button>
-              {o.configured && (
-                <Button variant="secondary-destructive" onClick={() => void disconnect()}>
-                  Disconnect
-                </Button>
-              )}
-              {test && (
-                <span role="status" className={`flex items-center gap-1 text-sm ${test.ok ? 'text-kumo-success' : 'text-kumo-danger'}`}>
-                  {test.ok ? <CheckCircle /> : <XCircle />}
-                  {test.msg}
-                </span>
-              )}
-            </div>
-          </Section>
+      <StatusPanel
+        tone={status.tone}
+        title={status.title}
+        detail={status.detail}
+        facts={
+          o.configured
+            ? [
+                { label: 'Networks', value: savedNetworks.length ? `${savedNetworks.length} of ${platforms.length}` : 'None' },
+                { label: 'Next default slot', value: <span title={nextSlot}>{nextSlot.replace(/ at .*/, '')}</span> },
+                { label: 'Autopilot', value: data.backfill_enabled ? 'On' : 'Off' },
+                {
+                  label: 'Last autopilot post',
+                  value: data.backfill.last?.posted_at ? <When iso={data.backfill.last.posted_at} /> : 'None yet',
+                },
+              ]
+            : undefined
+        }
+      />
 
-          <Section title="Publishing accounts" description="Choose one Omnipost account for each network PodKit should post to.">
-            <div className="grid gap-4 sm:grid-cols-2">
-              {platforms.map((p) => {
-                const list = accounts[p] ?? [];
-                const items: Record<string, string> = { [NONE]: 'Do not publish' };
-                for (const a of list) items[a.id] = accountLabel(a);
-                return (
-                  <Select
-                    key={p}
-                    label={data.platform_names[p]}
-                    value={selected[p] || NONE}
-                    onValueChange={(v) => setSelected({ ...selected, [p]: v && v !== NONE ? String(v) : '' })}
-                    items={items}
-                    disabled={!list.length}
-                  />
-                );
-              })}
-            </div>
-            {!Object.values(accounts).some((l) => l.length) && (
-              <p className="text-sm text-kumo-subtle">Test the connection to load your Omnipost accounts.</p>
-            )}
-          </Section>
+      {warnings.length > 0 && <Banner variant="alert" title="Saved with warnings" description={warnings.join(' ')} />}
 
-          <div className="flex items-center gap-3">
-            <Button variant="primary" loading={saving} onClick={() => void save()}>
-              Save settings
-            </Button>
-            <span className="text-sm text-kumo-subtle">Saving tests the connection; publishing stays off if it fails.</span>
-          </div>
-        </div>
-
-        <div className="space-y-6">
-          <Section title="Default post slot" description={`Times are in the show's time zone (${data.timezone}).`}>
-            <Select
-              label="Day of the week"
-              value={String(day)}
-              onValueChange={(v) => setDay(Number(v ?? 1))}
-              items={Object.fromEntries(DAYS.map((d, i) => [String(i), d]))}
-            />
-            <Input label="Time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
-            <p className="text-sm text-kumo-subtle">Next slot: {formatDateTime(data.next_slot.utc, data.timezone)}</p>
-          </Section>
-
-          <Section
-            title="Back-catalogue autopilot"
-            actions={<Switch label="On" checked={backfill} onCheckedChange={(v: boolean) => setBackfill(v)} />}
-          >
-            <p className="text-sm text-kumo-subtle">
-              When no new episode has gone out in the week before the default slot, PodKit posts about an older episode, oldest
-              first, looping through the catalogue. AI copy that the fact check flags is replaced by a plain template.
-            </p>
-            {data.backfill_enabled && data.backfill.next_episode && (
-              <p className="text-sm">
-                <span className="text-kumo-subtle">Next: </span>
-                <strong>{data.backfill.next_episode.title}</strong>
-              </p>
-            )}
-            {data.backfill.last && (
-              <p className="text-sm text-kumo-subtle">
-                Last: {data.backfill.last.title} ({formatDateTime(data.backfill.last.posted_at, data.timezone)})
-              </p>
-            )}
-          </Section>
-
-          <Banner
-            variant="secondary"
-            icon={<Info />}
-            description="Social account credentials and engagement analytics stay in Omnipost. PodKit stores only the API token (encrypted) and the chosen account IDs."
+      <SettingsGroup
+        title="Omnipost"
+        id="social-omnipost"
+        footer="Social account logins and engagement analytics stay in Omnipost. PodKit stores only the API token (encrypted) and the account IDs you choose."
+      >
+        <SettingsRow label="Publish posts" htmlFor="social-enabled" help="Send scheduled episode posts to the accounts below.">
+          <Switch id="social-enabled" checked={enabled} onCheckedChange={(v: boolean) => setEnabled(v)} />
+        </SettingsRow>
+        <SettingsRow label="API URL" htmlFor="social-url" field>
+          <Input
+            id="social-url"
+            aria-label="API URL"
+            value={apiUrl}
+            onChange={(e) => setApiUrl(e.target.value)}
+            placeholder="https://omnipost.example.com/api/v1"
+            type="url"
           />
-        </div>
-      </div>
-    </div>
+        </SettingsRow>
+        <SettingsRow label="API token" htmlFor="social-token" help={o.token.set ? `Saved (${o.token.hint}). Leave blank to keep it.` : undefined} field>
+          <SensitiveInput
+            id="social-token"
+            aria-label="API token"
+            value={token}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setToken(e.target.value)}
+            placeholder={o.token.set ? 'Saved' : 'omni_…'}
+            autoComplete="off"
+          />
+        </SettingsRow>
+        <SettingsRow label="Connection" help="Checks the URL and token and reloads your Omnipost accounts.">
+          <div className="flex flex-col items-start gap-2 sm:items-end">
+            <Button variant="secondary" loading={testing} onClick={() => void testConnection()}>
+              Test connection
+            </Button>
+            {test && <TestResult ok={test.ok}>{test.msg}</TestResult>}
+          </div>
+        </SettingsRow>
+      </SettingsGroup>
+
+      <SettingsGroup
+        title="Accounts"
+        description="One Omnipost account per network. Networks set to Don’t post are skipped."
+        footer={!hasAccounts ? 'Test the connection to load your Omnipost accounts.' : undefined}
+      >
+        {platforms.map((p) => {
+          const list = accounts[p] ?? [];
+          const items: Record<string, string> = { [NONE]: 'Don’t post' };
+          for (const a of list) items[a.id] = accountLabel(a);
+          return (
+            <SettingsRow key={p} label={data.platform_names[p]} field>
+              <Select
+                aria-label={data.platform_names[p]}
+                className="w-full min-w-0"
+                value={selected[p] || NONE}
+                onValueChange={(v) => setSelected({ ...selected, [p]: v && v !== NONE ? String(v) : '' })}
+                items={items}
+                disabled={!list.length}
+              />
+            </SettingsRow>
+          );
+        })}
+      </SettingsGroup>
+
+      <SettingsGroup
+        title="Schedule"
+        description={
+          <>
+            When an episode has no post time of its own, it goes out at the next default slot. Times are in the show’s time zone ({data.timezone}
+            ).
+          </>
+        }
+      >
+        <SettingsRow label="Day" field>
+          <Select
+            aria-label="Day of the week"
+            className="w-full"
+            value={String(day)}
+            onValueChange={(v) => setDay(Number(v ?? 1))}
+            items={Object.fromEntries(DAYS.map((d, i) => [String(i), d]))}
+          />
+        </SettingsRow>
+        <SettingsRow label="Time" htmlFor="social-time" field>
+          <Input id="social-time" aria-label="Time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+        </SettingsRow>
+        <SettingsRow label="Next slot">
+          <RowValue>{nextSlot}</RowValue>
+        </SettingsRow>
+      </SettingsGroup>
+
+      <SettingsGroup title="Back-catalogue autopilot">
+        <SettingsRow
+          label="Post about older episodes"
+          htmlFor="social-backfill"
+          help="In a week with no new episode, post about an older one at the default slot, oldest first. AI copy that fails the fact check is replaced by a plain template."
+        >
+          <Switch id="social-backfill" checked={backfill} onCheckedChange={(v: boolean) => setBackfill(v)} />
+        </SettingsRow>
+        {data.backfill_enabled && data.backfill.next_episode && (
+          <SettingsRow label="Up next">
+            <RowValue>
+              <Link href={`/admin/episodes/${data.backfill.next_episode.id}`} className="text-kumo-link hover:underline">
+                {data.backfill.next_episode.title}
+              </Link>
+            </RowValue>
+          </SettingsRow>
+        )}
+        {data.backfill.last && (
+          <SettingsRow label="Last posted" help={data.backfill.last.posted_at ? <When iso={data.backfill.last.posted_at} /> : undefined}>
+            <RowValue>
+              <Link href={`/admin/episodes/${data.backfill.last.episode_id}`} className="text-kumo-link hover:underline">
+                {data.backfill.last.title}
+              </Link>
+            </RowValue>
+          </SettingsRow>
+        )}
+      </SettingsGroup>
+
+      {o.configured && (
+        <SettingsGroup>
+          <SettingsRow label="Disconnect Omnipost" help="Stops publishing and removes the saved token. Past post records are kept.">
+            <Button variant="secondary-destructive" onClick={() => void disconnect()}>
+              Disconnect
+            </Button>
+          </SettingsRow>
+        </SettingsGroup>
+      )}
+
+      <SaveBar dirty={dirty}>
+        <span className="hidden text-sm text-kumo-subtle sm:inline">Saving tests the connection; publishing stays off if it fails.</span>
+        <Button variant="secondary" disabled={!dirty || saving} onClick={() => load(data)}>
+          Discard
+        </Button>
+        <Button variant="primary" loading={saving} disabled={!dirty} onClick={() => void save()}>
+          Save changes
+        </Button>
+      </SaveBar>
+    </SettingsPage>
   );
 }

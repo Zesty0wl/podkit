@@ -27,7 +27,8 @@ export default function ZenChart({ spec }: { spec: ChartSpec }) {
 
   const options = useMemo<KumoChartOption>(() => {
     const category = { type: 'category' as const, data: spec.labels, axisLabel: { hideOverlap: true, width: horizontal ? 180 : undefined, overflow: 'truncate' as const } };
-    const value = { type: 'value' as const, name: spec.unit || undefined, nameTextStyle: { align: 'left' as const } };
+    // The unit goes in the caption: an axis name gets clipped at the edge of a horizontal chart.
+    const value = { type: 'value' as const };
     return {
       color: spec.series.map((_, i) => ChartPalette.categorical(i, dark)),
       grid: { left: 8, right: 16, top: spec.series.length > 1 ? 36 : 16, bottom: 8, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
@@ -47,10 +48,15 @@ export default function ZenChart({ spec }: { spec: ChartSpec }) {
   }, [spec, dark, horizontal]);
 
   return (
-    <figure className="my-4 rounded-lg border border-kumo-line p-3">
-      {spec.title && <figcaption className="mb-2 text-sm font-semibold text-kumo-strong">{spec.title}</figcaption>}
+    <figure className="my-8">
+      {(spec.title || spec.unit) && (
+        <figcaption className="mb-3 text-[15px] font-semibold text-kumo-strong">
+          {spec.title}
+          {spec.unit && <span className="font-normal text-kumo-subtle">{spec.title ? ` (${spec.unit})` : spec.unit}</span>}
+        </figcaption>
+      )}
       <Chart echarts={echarts as never} options={options} height={height} isDarkMode={dark} />
-      {spec.note && <p className="mt-2 text-xs text-kumo-subtle">{spec.note}</p>}
+      {spec.note && <p className="mt-2 text-sm leading-snug text-kumo-subtle">{spec.note}</p>}
     </figure>
   );
 }

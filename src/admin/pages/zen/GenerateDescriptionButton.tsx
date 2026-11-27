@@ -2,7 +2,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Loader } from '@cloudflare/kumo/components/loader';
-import { Sparkle } from '@phosphor-icons/react';
 import { api } from '../../lib/api';
 import { useJob } from '../../lib/hooks';
 import { Link } from '../../lib/router';
@@ -77,17 +76,17 @@ export default function GenerateDescriptionButton({ episodeId, context, onGenera
   // No AI provider key yet: nothing to run. Admins get a pointer to where it's set up.
   if (!session.features?.ai && !jobId) {
     return session.user?.role === 'admin' ? (
-      <Link href="/admin/ai" className="text-xs text-kumo-link hover:underline">
+      <Link href="/admin/ai" className="text-sm text-kumo-link hover:underline">
         Set up AI to write show notes
       </Link>
     ) : null;
   }
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col items-end gap-1">
       {confirmEl}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="secondary" icon={<Sparkle />} loading={starting} disabled={running} onClick={() => void start()}>
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <Button type="button" variant="secondary" loading={starting} disabled={running} onClick={() => void start()}>
           Write with AI
         </Button>
         {running && (
@@ -96,8 +95,8 @@ export default function GenerateDescriptionButton({ episodeId, context, onGenera
           </span>
         )}
       </div>
-      {error && <p className="text-sm text-kumo-danger">{error}</p>}
-      {note && !error && <p className="text-xs text-kumo-subtle">{note}</p>}
+      {error && <p className="max-w-sm text-right text-sm text-kumo-danger">{error}</p>}
+      {note && !error && <p className="max-w-sm text-right text-sm text-kumo-subtle">{note}</p>}
     </div>
   );
 }

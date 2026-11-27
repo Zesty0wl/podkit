@@ -1,18 +1,18 @@
 /** AI & transcription settings: provider keys (Anthropic, OpenAI, AssemblyAI), models, glossary. */
 import { useEffect, useState } from 'react';
-import { Badge } from '@cloudflare/kumo/components/badge';
 import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Input, InputArea } from '@cloudflare/kumo/components/input';
-import { LayerCard } from '@cloudflare/kumo/components/layer-card';
-import { Loader } from '@cloudflare/kumo/components/loader';
 import { Select } from '@cloudflare/kumo/components/select';
 import { SensitiveInput } from '@cloudflare/kumo/components/sensitive-input';
-import { Brain, CheckCircle, Microphone, Plus, Trash, XCircle } from '@phosphor-icons/react';
+import { Tabs } from '@cloudflare/kumo/components/tabs';
+import { PlusIcon, TrashIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { useApi, useJob } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
 import { useConfirm } from '../../components/ConfirmDialog';
+import { ErrorState, Loading, PageHeader } from '../../components/ui';
+import { GroupActions, SettingsGroup, SettingsPage, SettingsRow, StatusDot, TestResult } from '../integrations/settings-ui';
 import { errorMessage, JobProgress } from './common';
 
 type ProviderId = 'anthropic' | 'openai';
@@ -37,13 +37,16 @@ interface Glossary {
   boost_terms: string[];
 }
 
-const KEY_INFO: Record<KeyField, { label: string; provider: 'anthropic' | 'openai' | 'assemblyai'; help: string }> = {
-  anthropic_api_key: { label: 'Anthropic API key', provider: 'anthropic', help: 'From console.anthropic.com → API keys.' },
-  openai_api_key: { label: 'OpenAI API key', provider: 'openai', help: 'From platform.openai.com → API keys.' },
-  assemblyai_api_key: { label: 'AssemblyAI API key', provider: 'assemblyai', help: 'From assemblyai.com → Dashboard → API keys.' },
+const KEY_INFO: Record<KeyField, { label: string; provider: 'anthropic' | 'openai' | 'assemblyai'; help: string; url: string; where: string }> = {
+  anthropic_api_key: { label: 'Anthropic API key', provider: 'anthropic', help: 'Create one under API keys in the', url: 'https://console.anthropic.com/settings/keys', where: 'Anthropic Console' },
+  openai_api_key: { label: 'OpenAI API key', provider: 'openai', help: 'Create one under API keys on the', url: 'https://platform.openai.com/api-keys', where: 'OpenAI platform' },
+  assemblyai_api_key: { label: 'AssemblyAI API key', provider: 'assemblyai', help: 'Find it on your', url: 'https://www.assemblyai.com/dashboard', where: 'AssemblyAI dashboard' },
 };
 
-function KeyEditor({
+const keyFor = (p: ProviderId): KeyField => (p === 'anthropic' ? 'anthropic_api_key' : 'openai_api_key');
+
+/** One API key: saved state at a glance, a field to replace it, and test/remove. */
+function KeyRow({
   field,
   state,
   value,
@@ -59,6 +62,7 @@ function KeyEditor({
   const info = KEY_INFO[field];
   const [test, setTest] = useState<{ ok: boolean; error?: string } | null>(null);
   const [testing, setTesting] = useState(false);
+  useEffect(() => setTest(null), [field]);
   const run = async () => {
     setTesting(true);
     setTest(null);
@@ -70,34 +74,48 @@ function KeyEditor({
       setTesting(false);
     }
   };
+  const id = `key-${field}`;
   return (
-    <div className="flex flex-col gap-2">
-      <SensitiveInput
-        label={info.label}
-        value={value}
-        onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
-        placeholder={state.set ? `Saved (${state.hint}). Enter a new key to replace it.` : 'Not set'}
-        description={info.help}
-        autoComplete="off"
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="secondary" loading={testing} disabled={!state.set && !value.trim()} onClick={() => void run()}>
-          Test {value.trim() ? 'this key' : 'saved key'}
-        </Button>
-        {state.set && (
-          <Button size="sm" variant="secondary-destructive" onClick={onClear}>
-            Remove saved key
+    <SettingsRow
+      label={info.label}
+      htmlFor={id}
+      stacked
+      help={
+        <>
+          {info.help}{' '}
+          <a href={info.url} target="_blank" rel="noreferrer" className="text-kumo-link hover:underline">
+            {info.where}
+          </a>
+          .
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <p className="flex items-center gap-2 text-sm text-kumo-default">
+          <StatusDot tone={state.set ? 'on' : 'off'} />
+          {state.set ? `Saved key ending ${state.hint.replace(/^[.…]+/, '')}` : 'No key saved'}
+        </p>
+        <SensitiveInput
+          id={id}
+          aria-label={info.label}
+          value={value}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
+          placeholder={state.set ? 'Enter a new key to replace the saved one' : 'Paste your key'}
+          autoComplete="off"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" loading={testing} disabled={!state.set && !value.trim()} onClick={() => void run()}>
+            {value.trim() ? 'Test this key' : 'Test saved key'}
           </Button>
-        )}
-        {state.set ? <Badge variant="success">Saved</Badge> : <Badge variant="neutral">Not set</Badge>}
-        {test && (
-          <span className={`flex items-center gap-1 text-sm ${test.ok ? 'text-kumo-success' : 'text-kumo-danger'}`}>
-            {test.ok ? <CheckCircle /> : <XCircle />}
-            {test.ok ? 'The key works' : test.error}
-          </span>
-        )}
+          {state.set && (
+            <Button variant="secondary-destructive" onClick={onClear}>
+              Remove key
+            </Button>
+          )}
+          {test && <TestResult ok={test.ok}>{test.ok ? 'The key works' : test.error}</TestResult>}
+        </div>
       </div>
-    </div>
+    </SettingsRow>
   );
 }
 
@@ -118,14 +136,22 @@ function GlossaryEditor() {
     }
   }, [data]);
 
+  const cleaned = corrections.filter((c) => c.from.trim() && c.to.trim());
+  const termList = terms
+    .split('\n')
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const dirty =
+    !!data &&
+    (JSON.stringify(cleaned) !== JSON.stringify(data.corrections) ||
+      corrections.length !== data.corrections.length ||
+      termList.join('\n') !== data.boost_terms.join('\n'));
+
   const save = async () => {
     setSaving(true);
     setStatus(null);
     try {
-      await api.put('/api/transcripts/glossary', {
-        corrections: corrections.filter((c) => c.from.trim() && c.to.trim()),
-        boost_terms: terms.split('\n').map((t) => t.trim()).filter(Boolean),
-      });
+      await api.put('/api/transcripts/glossary', { corrections: cleaned, boost_terms: termList });
       setStatus({ ok: true, msg: 'Glossary saved' });
       await reload();
     } catch (e) {
@@ -136,7 +162,11 @@ function GlossaryEditor() {
   };
 
   const apply = async () => {
-    const ok = await confirm({ title: 'Apply the corrections to every stored transcript?', description: 'Files are changed in place.', confirmLabel: 'Apply' });
+    const ok = await confirm({
+      title: 'Apply the corrections to every stored transcript?',
+      description: 'Transcript files are changed in place. Save the glossary first if you’ve edited it.',
+      confirmLabel: 'Apply',
+    });
     if (!ok) return;
     try {
       const r = await api.post<{ job_id: string }>('/api/transcripts/glossary/apply');
@@ -146,60 +176,100 @@ function GlossaryEditor() {
     }
   };
 
+  const applying = !!applyJob && job?.status !== 'done' && job?.status !== 'error';
   const result = job?.status === 'done' ? (job.result as { checked: number; files_changed: number; corrections: number }) : null;
 
   return (
-    <div className="flex flex-col gap-4">
+    <SettingsGroup title="Glossary" description="Names the transcriber often mishears, fixed in every new transcript.">
       {confirmEl}
-      {error && <Banner variant="error" title="Couldn't load the glossary" description={error.message} />}
-      <div>
-        <h3 className="font-medium">Corrections</h3>
-        <p className="text-sm text-kumo-subtle">
-          Names the transcriber often mishears. They're fixed in the spoken text of every new transcript (whole words, any case). Keep this to proper nouns you're sure about.
-        </p>
-      </div>
-      <div className="flex flex-col gap-2">
-        {corrections.map((c, i) => (
-          <div key={i} className="flex flex-wrap items-center gap-2">
-            <Input aria-label="Heard as" placeholder="Heard as" className="w-56" value={c.from} onChange={(e) => setCorrections(corrections.map((x, k) => (k === i ? { ...x, from: e.target.value } : x)))} />
-            <span className="text-kumo-subtle">→</span>
-            <Input aria-label="Correct spelling" placeholder="Correct spelling" className="w-56" value={c.to} onChange={(e) => setCorrections(corrections.map((x, k) => (k === i ? { ...x, to: e.target.value } : x)))} />
-            <Button size="sm" variant="ghost" shape="square" aria-label="Remove correction" icon={<Trash />} onClick={() => setCorrections(corrections.filter((_, k) => k !== i))} />
-          </div>
-        ))}
-        <div>
-          <Button size="sm" variant="secondary" icon={<Plus />} onClick={() => setCorrections([...corrections, { from: '', to: '' }])}>
-            Add correction
-          </Button>
+      {error && (
+        <div className="px-5 py-4 sm:px-6">
+          <Banner variant="error" title="Couldn't load the glossary" description={error.message} />
         </div>
-      </div>
-      <InputArea
+      )}
+      <SettingsRow
+        label="Corrections"
+        stacked
+        help="Replaced in the spoken text of new transcripts (whole words, any case). Keep this to proper nouns you’re sure about."
+      >
+        <div className="flex flex-col gap-2">
+          {corrections.length > 0 && (
+            <div className="hidden grid-cols-[minmax(0,1fr)_1.5rem_minmax(0,1fr)_2.25rem] gap-2 text-xs text-kumo-subtle sm:grid">
+              <span>Heard as</span>
+              <span />
+              <span>Correct spelling</span>
+            </div>
+          )}
+          {corrections.map((c, i) => (
+            <div key={i} className="grid grid-cols-[minmax(0,1fr)_1.5rem_minmax(0,1fr)_2.25rem] items-center gap-2">
+              <Input
+                aria-label="Heard as"
+                placeholder="Heard as"
+                value={c.from}
+                onChange={(e) => setCorrections(corrections.map((x, k) => (k === i ? { ...x, from: e.target.value } : x)))}
+              />
+              <span aria-hidden className="text-center text-kumo-subtle">
+                →
+              </span>
+              <Input
+                aria-label="Correct spelling"
+                placeholder="Correct spelling"
+                value={c.to}
+                onChange={(e) => setCorrections(corrections.map((x, k) => (k === i ? { ...x, to: e.target.value } : x)))}
+              />
+              <Button
+                variant="ghost"
+                shape="square"
+                aria-label={`Remove correction ${c.from || i + 1}`}
+                title="Remove"
+                icon={<TrashIcon size={16} />}
+                onClick={() => setCorrections(corrections.filter((_, k) => k !== i))}
+              />
+            </div>
+          ))}
+          <div>
+            <Button variant="secondary" icon={<PlusIcon size={16} />} onClick={() => setCorrections([...corrections, { from: '', to: '' }])}>
+              Add correction
+            </Button>
+          </div>
+        </div>
+      </SettingsRow>
+      <SettingsRow
         label="Vocabulary"
-        description="One term per line (six words at most each): band, album, guest and brand names the show says often. Sent to AssemblyAI so they're heard right first time; correction targets are included automatically."
-        value={terms}
-        onValueChange={setTerms}
-        rows={6}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" loading={saving} onClick={() => void save()}>
+        htmlFor="glossary-terms"
+        stacked
+        help="One term per line, six words at most: band, album, guest and brand names the show says often. Sent to AssemblyAI so they’re heard right first time. Correction targets are included automatically."
+      >
+        <InputArea id="glossary-terms" aria-label="Vocabulary" value={terms} onValueChange={setTerms} rows={8} className="w-full" />
+      </SettingsRow>
+      {(applying || result || job?.status === 'error') && (
+        <div className="px-5 py-4 sm:px-6">
+          {applying && <JobProgress job={job} label="Applying corrections" />}
+          {result && (
+            <p className="text-sm text-kumo-default" role="status">
+              Applied {result.corrections} correction{result.corrections === 1 ? '' : 's'} in {result.files_changed} of {result.checked} transcripts.
+            </p>
+          )}
+          {job?.status === 'error' && <Banner variant="error" title="Couldn't apply the corrections" description={job.error ?? ''} />}
+        </div>
+      )}
+      <GroupActions
+        dirty={dirty}
+        note={status ? <TestResult ok={status.ok}>{status.msg}</TestResult> : undefined}
+      >
+        <Button variant="secondary" disabled={applying || dirty} title={dirty ? 'Save the glossary first' : undefined} onClick={() => void apply()}>
+          Apply to existing transcripts
+        </Button>
+        <Button variant="primary" loading={saving} disabled={!dirty} onClick={() => void save()}>
           Save glossary
         </Button>
-        <Button variant="secondary" disabled={!!applyJob && job?.status !== 'done' && job?.status !== 'error'} onClick={() => void apply()}>
-          Apply corrections to existing transcripts
-        </Button>
-        {status && <span className={`text-sm ${status.ok ? 'text-kumo-success' : 'text-kumo-danger'}`}>{status.msg}</span>}
-      </div>
-      {applyJob && job?.status !== 'done' && job?.status !== 'error' && <JobProgress job={job} label="Applying corrections" />}
-      {result && (
-        <Banner variant="default" title="Corrections applied" description={`${result.corrections} correction(s) in ${result.files_changed} of ${result.checked} transcripts.`} />
-      )}
-      {job?.status === 'error' && <Banner variant="error" title="Couldn't apply the corrections" description={job.error ?? ''} />}
-    </div>
+      </GroupActions>
+    </SettingsGroup>
   );
 }
 
 export default function AiSettings() {
-  const { data, error, loading, setData } = useApi<SettingsResponse>('/api/zen/settings');
+  const { data, error, loading, reload, setData } = useApi<SettingsResponse>('/api/zen/settings');
   const [provider, setProvider] = useState<ProviderId>('anthropic');
   const [defaultModel, setDefaultModel] = useState('');
   const [analysisModel, setAnalysisModel] = useState('');
@@ -219,12 +289,15 @@ export default function AiSettings() {
     setSpeechModels(data.settings.assemblyai_speech_models.join(', '));
   }, [data]);
 
+  if (loading && !data) return <Loading />;
+  if (error || !data) return <ErrorState error={error} retry={reload} />;
+
   const save = async (section: 'ai' | 'transcription', patch: Record<string, unknown>) => {
     setSaving(section);
     setStatus(null);
     try {
       const r = await api.put<{ settings: SettingsResponse['settings'] }>('/api/zen/settings', patch);
-      if (data) setData({ ...data, settings: r.settings });
+      setData({ ...data, settings: r.settings });
       setKeys((k) => {
         const next = { ...k };
         for (const f of Object.keys(patch)) if (f in next) next[f as KeyField] = '';
@@ -246,13 +319,12 @@ export default function AiSettings() {
     if (keys.openai_api_key.trim()) patch.openai_api_key = keys.openai_api_key.trim();
     void save('ai', patch);
   };
+  const speechList = speechModels
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   const saveTranscription = () => {
-    const patch: Record<string, unknown> = {
-      assemblyai_speech_models: speechModels
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
-    };
+    const patch: Record<string, unknown> = { assemblyai_speech_models: speechList };
     if (keys.assemblyai_api_key.trim()) patch.assemblyai_api_key = keys.assemblyai_api_key.trim();
     void save('transcription', patch);
   };
@@ -261,115 +333,132 @@ export default function AiSettings() {
     void save(field === 'assemblyai_api_key' ? 'transcription' : 'ai', { [field]: null });
   };
 
-  const modelItems: Record<string, string> = { [NONE]: `Provider default (${data?.providers[provider]?.default_model ?? ''})` };
+  const s = data.settings;
+  const aiDirty =
+    provider !== (s.provider ?? 'anthropic') ||
+    defaultModel !== (s.default_model ?? '') ||
+    analysisModel !== (s.analysis_model ?? '') ||
+    !!keys.anthropic_api_key.trim() ||
+    !!keys.openai_api_key.trim();
+  const trDirty = speechList.join(',') !== s.assemblyai_speech_models.join(',') || !!keys.assemblyai_api_key.trim();
+
+  const modelItems: Record<string, string> = { [NONE]: `Provider default (${data.providers[provider]?.default_model ?? ''})` };
   for (const m of models.data?.models ?? []) modelItems[m.id] = m.name === m.id ? m.id : `${m.name} (${m.id})`;
   if (defaultModel && !modelItems[defaultModel]) modelItems[defaultModel] = defaultModel;
-  const analysisItems: Record<string, string> = { [NONE]: 'Automatic: strongest available model' };
+  const analysisItems: Record<string, string> = { [NONE]: 'Automatic: strongest available' };
   for (const m of models.data?.models ?? []) analysisItems[m.id] = m.name === m.id ? m.id : `${m.name} (${m.id})`;
   if (analysisModel && !analysisItems[analysisModel]) analysisItems[analysisModel] = analysisModel;
 
-  return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-4 sm:p-6">
-      {confirmEl}
-      <header>
-        <h1 className="text-2xl font-semibold text-kumo-strong">AI & transcription</h1>
-        <p className="mt-1 text-sm text-kumo-subtle">
-          Keys are encrypted before they're stored and never sent back to the browser. Zen reports and AI descriptions use the provider you choose; transcripts use AssemblyAI.
-        </p>
-      </header>
-      {error && <Banner variant="error" title="Couldn't load settings" description={error.message} />}
-      {loading && !data && (
-        <div className="flex justify-center p-12">
-          <Loader size="lg" />
-        </div>
-      )}
-      {data && (
-        <>
-          <LayerCard>
-            <LayerCard.Secondary className="flex items-center gap-2 font-medium">
-              <Brain size={18} /> AI provider (Zen and descriptions)
-            </LayerCard.Secondary>
-            <LayerCard.Primary className="flex flex-col gap-5">
-              <Select
-                label="Provider"
-                value={provider}
-                onValueChange={(v) => {
-                  setProvider((v as ProviderId) ?? 'anthropic');
-                  setDefaultModel('');
-                  setAnalysisModel('');
-                }}
-                items={{ anthropic: 'Anthropic (Claude)', openai: 'OpenAI (GPT)' }}
-              />
-              <KeyEditor
-                field={provider === 'anthropic' ? 'anthropic_api_key' : 'openai_api_key'}
-                state={data.settings[provider === 'anthropic' ? 'anthropic_api_key' : 'openai_api_key']}
-                value={keys[provider === 'anthropic' ? 'anthropic_api_key' : 'openai_api_key']}
-                onChange={(v) => setKeys({ ...keys, [provider === 'anthropic' ? 'anthropic_api_key' : 'openai_api_key']: v })}
-                onClear={() => clearKey(provider === 'anthropic' ? 'anthropic_api_key' : 'openai_api_key')}
-              />
-              <Select
-                label="Default model"
-                description="Used for episode descriptions."
-                value={defaultModel || NONE}
-                onValueChange={(v) => setDefaultModel(v && v !== NONE ? String(v) : '')}
-                items={modelItems}
-                loading={models.loading}
-              />
-              <Select
-                label="Analysis model"
-                description="Used for Zen reports. Automatic picks the provider's strongest model (for example the newest Opus)."
-                value={analysisModel || NONE}
-                onValueChange={(v) => setAnalysisModel(v && v !== NONE ? String(v) : '')}
-                items={analysisItems}
-                loading={models.loading}
-              />
-              {models.data?.source === 'static' && (
-                <p className="text-xs text-kumo-subtle">
-                  {models.data.error ? `Couldn't fetch the live model list (${models.data.error}); showing defaults.` : 'Save a key to see the full model list.'}
-                </p>
-              )}
-              <div className="flex items-center gap-3">
-                <Button variant="primary" loading={saving === 'ai'} onClick={saveAi}>
-                  Save AI settings
-                </Button>
-                {status?.section === 'ai' && <span className={`text-sm ${status.ok ? 'text-kumo-success' : 'text-kumo-danger'}`}>{status.msg}</span>}
-              </div>
-              <p className="text-xs text-kumo-subtle">
-                The other provider's key ({provider === 'anthropic' ? 'OpenAI' : 'Anthropic'}) is {data.settings[provider === 'anthropic' ? 'openai_api_key' : 'anthropic_api_key'].set ? 'saved' : 'not set'}; switch provider above to change it.
-              </p>
-            </LayerCard.Primary>
-          </LayerCard>
+  const other: ProviderId = provider === 'anthropic' ? 'openai' : 'anthropic';
+  const statusNote = (section: 'ai' | 'transcription') =>
+    status?.section === section ? <TestResult ok={status.ok}>{status.msg}</TestResult> : undefined;
 
-          <LayerCard>
-            <LayerCard.Secondary className="flex items-center gap-2 font-medium">
-              <Microphone size={18} /> Transcription (AssemblyAI)
-            </LayerCard.Secondary>
-            <LayerCard.Primary className="flex flex-col gap-5">
-              <KeyEditor
-                field="assemblyai_api_key"
-                state={data.settings.assemblyai_api_key}
-                value={keys.assemblyai_api_key}
-                onChange={(v) => setKeys({ ...keys, assemblyai_api_key: v })}
-                onClear={() => clearKey('assemblyai_api_key')}
-              />
-              <Input
-                label="Speech models"
-                description={`In order of preference, comma separated. Default: ${data.default_speech_models.join(', ')}.`}
-                value={speechModels}
-                onChange={(e) => setSpeechModels(e.target.value)}
-              />
-              <div className="flex items-center gap-3">
-                <Button variant="primary" loading={saving === 'transcription'} onClick={saveTranscription}>
-                  Save transcription settings
-                </Button>
-                {status?.section === 'transcription' && <span className={`text-sm ${status.ok ? 'text-kumo-success' : 'text-kumo-danger'}`}>{status.msg}</span>}
-              </div>
-              <hr className="border-kumo-line" />
-              <GlossaryEditor />
-            </LayerCard.Primary>
-          </LayerCard>
-        </>
-      )}
-    </div>
+  return (
+    <SettingsPage
+      header={
+        <PageHeader
+          title="AI & transcription"
+          description="Keys for Zen insights, AI episode descriptions and transcripts. They’re encrypted when saved and never sent back to the browser."
+        />
+      }
+    >
+      {confirmEl}
+
+      <SettingsGroup
+        title="AI provider"
+        description="Writes Zen reports and episode descriptions."
+        footer={
+          <span>
+            The {data.providers[other].name} key is {s[keyFor(other)].set ? 'saved' : 'not set'}. Switch provider to change it.
+          </span>
+        }
+      >
+        <SettingsRow label="Provider">
+          <Tabs
+            variant="segmented"
+            value={provider}
+            onValueChange={(v) => {
+              setProvider(v as ProviderId);
+              setDefaultModel('');
+              setAnalysisModel('');
+            }}
+            tabs={[
+              { value: 'anthropic', label: 'Anthropic' },
+              { value: 'openai', label: 'OpenAI' },
+            ]}
+          />
+        </SettingsRow>
+        <KeyRow
+          field={keyFor(provider)}
+          state={s[keyFor(provider)]}
+          value={keys[keyFor(provider)]}
+          onChange={(v) => setKeys({ ...keys, [keyFor(provider)]: v })}
+          onClear={() => void clearKey(keyFor(provider))}
+        />
+        <SettingsRow label="Description model" help="Writes episode descriptions." field>
+          <Select
+            aria-label="Description model"
+            className="w-full"
+            value={defaultModel || NONE}
+            onValueChange={(v) => setDefaultModel(v && v !== NONE ? String(v) : '')}
+            items={modelItems}
+            loading={models.loading}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Analysis model"
+          help={
+            <>
+              Writes Zen reports. Automatic picks the provider’s strongest model.
+              {models.data?.source === 'static' && (
+                <span className="mt-1 block">
+                  {models.data.error ? `Couldn’t fetch the live model list (${models.data.error}), so these are the defaults.` : 'Save a key to see the full model list.'}
+                </span>
+              )}
+            </>
+          }
+          field
+        >
+          <Select
+            aria-label="Analysis model"
+            className="w-full"
+            value={analysisModel || NONE}
+            onValueChange={(v) => setAnalysisModel(v && v !== NONE ? String(v) : '')}
+            items={analysisItems}
+            loading={models.loading}
+          />
+        </SettingsRow>
+        <GroupActions dirty={aiDirty} note={statusNote('ai')}>
+          <Button variant="primary" loading={saving === 'ai'} disabled={!aiDirty} onClick={saveAi}>
+            Save changes
+          </Button>
+        </GroupActions>
+      </SettingsGroup>
+
+      <SettingsGroup title="Transcription" description="AssemblyAI turns episode audio into transcripts.">
+        <KeyRow
+          field="assemblyai_api_key"
+          state={s.assemblyai_api_key}
+          value={keys.assemblyai_api_key}
+          onChange={(v) => setKeys({ ...keys, assemblyai_api_key: v })}
+          onClear={() => void clearKey('assemblyai_api_key')}
+        />
+        <SettingsRow
+          label="Speech models"
+          htmlFor="speech-models"
+          help={`In order of preference, separated by commas. Default: ${data.default_speech_models.join(', ')}.`}
+          field
+        >
+          <Input id="speech-models" aria-label="Speech models" value={speechModels} onChange={(e) => setSpeechModels(e.target.value)} />
+        </SettingsRow>
+        <GroupActions dirty={trDirty} note={statusNote('transcription')}>
+          <Button variant="primary" loading={saving === 'transcription'} disabled={!trDirty} onClick={saveTranscription}>
+            Save changes
+          </Button>
+        </GroupActions>
+      </SettingsGroup>
+
+      <GlossaryEditor />
+    </SettingsPage>
   );
 }

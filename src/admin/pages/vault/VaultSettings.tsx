@@ -1,17 +1,16 @@
 /** Riffology Vault settings: an optional, private album catalogue used to pick episode artwork. */
 import { useEffect, useState } from 'react';
-import { Badge } from '@cloudflare/kumo/components/badge';
-import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { SensitiveInput } from '@cloudflare/kumo/components/sensitive-input';
 import { Switch } from '@cloudflare/kumo/components/switch';
-import { CheckCircle, Info, XCircle } from '@phosphor-icons/react';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
-import { ErrorState, Loading, PageHeader, Section } from '../../components/ui';
+import { ErrorState, Loading, PageHeader } from '../../components/ui';
 import { errorMessage } from '../../components/format';
 import { notify } from '../../components/toast';
+import { useConfirm } from '../../components/ConfirmDialog';
+import { GroupActions, SettingsGroup, SettingsPage, SettingsRow, StatusPanel, TestResult } from '../integrations/settings-ui';
 
 interface VaultView {
   enabled: boolean;
@@ -30,6 +29,7 @@ export default function VaultSettings() {
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<{ ok: boolean; msg: string } | null>(null);
   const { refresh } = useSession();
+  const [confirmEl, confirm] = useConfirm();
 
   useEffect(() => {
     if (!data) return;
@@ -39,6 +39,8 @@ export default function VaultSettings() {
 
   if (loading && !data) return <Loading />;
   if (error || !data) return <ErrorState error={error} retry={reload} />;
+
+  const dirty = enabled !== data.enabled || recordUsage !== data.record_usage || key.trim() !== '';
 
   const save = async () => {
     setSaving(true);
@@ -70,86 +72,103 @@ export default function VaultSettings() {
   };
 
   const removeKey = async () => {
+    const ok = await confirm({
+      title: 'Remove the Vault API key?',
+      description: 'Find album art disappears from the episode editor until you add a key again.',
+      confirmLabel: 'Remove key',
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       setData(await api.put<VaultView>('/api/vault/settings', { clear_key: true, enabled: false }));
+      void refresh();
       notify.success('API key removed');
     } catch (e) {
       notify.error(e);
     }
   };
 
+  const hasKey = data.api_key.set;
+  const status = data.active
+    ? { tone: 'on' as const, title: 'On', detail: 'Find album art is available in the episode editor.' }
+    : hasKey
+      ? { tone: 'paused' as const, title: 'Off', detail: 'A key is saved, but Find album art is hidden. Switch it on below.' }
+      : { tone: 'off' as const, title: 'Not set up', detail: 'Add a Vault API key to search the catalogue for album covers.' };
+
   return (
-    <div className="mx-auto max-w-5xl">
-      <PageHeader
-        title="Riffology Vault"
-        description="Optional: find podcast-ready album covers in the Riffology Vault when creating or editing an episode."
-        actions={<Badge variant={data.active ? 'success' : 'neutral'}>{data.active ? 'On' : 'Off'}</Badge>}
-      />
-      <div className="mb-6">
-        <Banner
-          variant="secondary"
-          icon={<Info />}
-          description="The Riffology Vault is the Riffology team's private album catalogue. It needs a Vault API key, and stays off unless you add one and switch it on. Nothing else in PodKit depends on it."
+    <SettingsPage
+      header={
+        <PageHeader
+          title="Riffology Vault"
+          description="Find podcast-ready album covers in the Riffology team's private album catalogue. Optional: nothing else depends on it."
         />
-      </div>
-      {data.api_key.set && !data.enabled && (
-        <div className="mb-6">
-          <Banner variant="alert" description='The Vault is switched off, so "Find album art" is hidden in the episode editor. Turn it on below and save.' />
-        </div>
-      )}
-      <div className="grid gap-6 lg:grid-cols-5">
-        <div className="lg:col-span-3">
-          <Section title="Album art">
-            <Switch label='Show "Find album art" in the episode editor' checked={enabled} onCheckedChange={(v: boolean) => setEnabled(v)} />
+      }
+    >
+      {confirmEl}
+      <StatusPanel tone={status.tone} title={status.title} detail={status.detail} />
+
+      <SettingsGroup title="Album art">
+        <SettingsRow
+          label="Find album art"
+          htmlFor="vault-enabled"
+          help="Show a cover search in the episode editor, starting from the episode title."
+        >
+          <Switch id="vault-enabled" checked={enabled} onCheckedChange={(v: boolean) => setEnabled(v)} />
+        </SettingsRow>
+        <SettingsRow
+          label="Mark covers as used"
+          htmlFor="vault-usage"
+          help="Record chosen albums in the Vault as used for the podcast, so later picks skip them."
+        >
+          <Switch id="vault-usage" checked={recordUsage} onCheckedChange={(v: boolean) => setRecordUsage(v)} />
+        </SettingsRow>
+        <SettingsRow
+          label="API key"
+          htmlFor="vault-key"
+          stacked
+          help={
+            <>
+              Create one in the{' '}
+              <a href="https://vault.riffology.co/admin/access" target="_blank" rel="noreferrer" className="text-kumo-link hover:underline">
+                Vault admin
+              </a>{' '}
+              under API &amp; MCP access. Stored encrypted.
+            </>
+          }
+        >
+          <div className="flex flex-col gap-3">
             <SensitiveInput
-              label="API key"
+              id="vault-key"
+              aria-label="API key"
               value={key}
               onChange={(e: React.ChangeEvent<HTMLInputElement>) => setKey(e.target.value)}
-              placeholder={data.api_key.set ? `Saved (${data.api_key.hint}). Leave blank to keep it.` : 'rv_api_…'}
+              placeholder={hasKey ? `Saved (${data.api_key.hint}). Enter a new key to replace it.` : 'rv_api_…'}
               autoComplete="new-password"
             />
-            <p className="text-xs text-kumo-subtle">
-              Create one in the{' '}
-              <a href="https://vault.riffology.co/admin/access" target="_blank" rel="noreferrer" className="text-kumo-link underline">
-                Vault admin
-              </a>
-              , under API &amp; MCP access. Stored encrypted.
-            </p>
-            <Switch label="Mark chosen albums as used for the podcast" checked={recordUsage} onCheckedChange={(v: boolean) => setRecordUsage(v)} />
-            <p className="text-xs text-kumo-subtle">
-              When you choose a cover, the album is recorded in the Vault with purpose "podcast", so <code>unused_months</code> picks skip it.
-            </p>
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="primary" loading={saving} onClick={() => void save()}>
-                Save
-              </Button>
-              <Button variant="secondary" loading={testing} disabled={!data.api_key.set && !key.trim()} onClick={() => void runTest()}>
+              <Button variant="secondary" loading={testing} disabled={!hasKey && !key.trim()} onClick={() => void runTest()}>
                 Test connection
               </Button>
-              {data.api_key.set && (
+              {hasKey && (
                 <Button variant="secondary-destructive" onClick={() => void removeKey()}>
                   Remove key
                 </Button>
               )}
-              {test && (
-                <span role="status" className={`flex items-center gap-1 text-sm ${test.ok ? 'text-kumo-success' : 'text-kumo-danger'}`}>
-                  {test.ok ? <CheckCircle /> : <XCircle />}
-                  {test.msg}
-                </span>
-              )}
+              {test && <TestResult ok={test.ok}>{test.msg}</TestResult>}
             </div>
-          </Section>
-        </div>
-        <aside className="lg:col-span-2">
-          <Section title="How it works">
-            <ul className="list-disc space-y-1.5 pl-5 text-sm text-kumo-subtle">
-              <li>In the episode editor, Find album art opens a search, starting from the episode title.</li>
-              <li>Search by artist or album name. Only albums with cover art are shown.</li>
-              <li>Choosing a cover copies the Vault's podcast version (square, 1500px or more) into your media storage as the episode artwork, optimised for Apple Podcasts.</li>
-            </ul>
-          </Section>
-        </aside>
-      </div>
-    </div>
+          </div>
+        </SettingsRow>
+        <GroupActions dirty={dirty}>
+          <Button variant="primary" loading={saving} disabled={!dirty} onClick={() => void save()}>
+            Save changes
+          </Button>
+        </GroupActions>
+      </SettingsGroup>
+
+      <p className="px-1 text-sm text-kumo-subtle">
+        Choosing a cover copies the Vault's square podcast version (1500 px or larger) into your media storage as the episode artwork. Only
+        albums with cover art appear in the search.
+      </p>
+    </SettingsPage>
   );
 }
