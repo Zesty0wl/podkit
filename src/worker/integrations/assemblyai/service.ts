@@ -3,6 +3,7 @@ import { run } from '../../lib/db';
 import { nowIso } from '../../lib/time';
 import { safeEqual, toB64Url } from '../../lib/crypto';
 import type { Episode } from '../../lib/podcast';
+import { mediaSuffix } from '../../lib/media-keys';
 import { parseVtt } from './vtt';
 
 export const VTT_CONTENT_TYPE = 'text/vtt; charset=utf-8';
@@ -27,7 +28,7 @@ export function transcriptKeyFor(ep: Pick<Episode, 'audio_key' | 'slug' | 'trans
     const base = ep.audio_key.slice(slash + 1).replace(/\.[^.]+$/, '') || ep.slug;
     return `${dir}${base}.vtt`;
   }
-  return `${ep.slug}.vtt`;
+  return `transcripts/${ep.slug}-${mediaSuffix()}.vtt`;
 }
 
 export async function loadVtt(env: Env, ep: Pick<Episode, 'transcript_key'>): Promise<string | null> {

@@ -124,6 +124,32 @@ describe('download counting rules', () => {
     expect(await last()).toMatchObject({ episode_id: 2, is_unique: 0 });
   });
 
+  it('does not record unreleased episodes or the admin console\'s ?preview=1 plays', async () => {
+    await env.DB.prepare(
+      `INSERT INTO episodes (id, title, slug, guid, audio_key, status, published_at) VALUES
+         (3, 'Draft', 'draft', 'guid-3', 'audio/draft-x.mp3', 'draft', NULL),
+         (4, 'Later', 'later', 'guid-4', 'audio/later-x.mp3', 'scheduled', '2099-01-01T00:00:00Z'),
+         (5, 'Due', 'due', 'guid-5', 'audio/due-x.mp3', 'scheduled', '2026-11-20T00:00:00Z'),
+         (6, 'Old', 'old', 'guid-6', 'audio/old-x.mp3', 'archived', '2026-01-01T00:00:00Z')`,
+    ).run();
+    for (const key of ['audio/draft-x.mp3', 'audio/later-x.mp3', 'audio/old-x.mp3']) {
+      expect(await recordDownload(env.DB, base({ key }))).toEqual({ recorded: false });
+    }
+    expect(await recordDownload(env.DB, base({ key: 'audio/due-x.mp3', now: new Date('2026-11-21T00:00:00Z') }))).toMatchObject({ recorded: true, category: 'listen' });
+    // The same scheduled episode before its time is not recorded.
+    clearCountingCache();
+    expect(await recordDownload(env.DB, base({ key: 'audio/due-x.mp3', now: new Date('2026-11-19T00:00:00Z') }))).toEqual({ recorded: false });
+    expect(await rows()).toHaveLength(1);
+
+    // The editor's player: served, never recorded. Everything else about the request is unchanged.
+    const res = await hit('/media/ep1.mp3?preview=1');
+    expect(res.status).toBe(200);
+    expect(await rows()).toHaveLength(1);
+    await hit('/media/ep1.mp3?preview=0');
+    expect(await last()).toMatchObject({ episode_id: 1, is_unique: 1 });
+    await env.DB.prepare('DELETE FROM episodes WHERE id >= 3').run();
+  });
+
   it('stores Cloudflare geo data and the referrer', async () => {
     await hit('/media/ep1.mp3', { Referer: 'https://www.google.com/' }, { country: 'GB', region: 'England', city: 'Leeds', asn: 5089, asOrganization: 'Virgin Media' });
     expect(await last()).toMatchObject({ country_code: 'GB', country_name: 'United Kingdom', region: 'England', city: 'Leeds', asn: 5089, as_org: 'Virgin Media', referrer: 'https://www.google.com/' });

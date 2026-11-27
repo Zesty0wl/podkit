@@ -67,7 +67,7 @@ function sessionStorageSet(k: string, v: string | null) {
 
 function CreateAdmin() {
   const { refresh } = useSession();
-  const [f, setF] = useState({ username: '', email: '', password: '', confirm: '' });
+  const [f, setF] = useState({ secret: '', username: '', email: '', password: '', confirm: '' });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
@@ -76,7 +76,7 @@ function CreateAdmin() {
     setBusy(true);
     setError(null);
     try {
-      await api.post('/api/auth/setup', { username: f.username, email: f.email, password: f.password });
+      await api.post('/api/auth/setup', { secret_key: f.secret, username: f.username, email: f.email, password: f.password });
       await refresh();
     } catch (err) {
       setError((err as Error).message);
@@ -88,11 +88,20 @@ function CreateAdmin() {
     <AuthCard title="Welcome to PodKit" subtitle="Create the admin account. You can invite other people later.">
       <form onSubmit={submit} className="space-y-4">
         <ErrorBanner error={error} />
+        <Input
+          label="Deployment secret key"
+          type="password"
+          autoComplete="off"
+          required
+          value={f.secret}
+          onChange={(e) => setF({ ...f, secret: e.target.value })}
+          description="The SECRET_KEY you set when you deployed PodKit (with npm run secret:put). It proves you own this deployment, so nobody else can claim it first."
+        />
         <Input label="Your name" autoComplete="name" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} description="Shown in the activity log." />
         <Input label="Email" type="email" autoComplete="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
-        <Input label="Password" type="password" autoComplete="new-password" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} description="At least 8 characters." />
+        <Input label="Password" type="password" autoComplete="new-password" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} description="At least 10 characters." />
         <Input label="Confirm password" type="password" autoComplete="new-password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} />
-        <Button type="submit" variant="primary" className="w-full justify-center" loading={busy} disabled={!f.email || f.password.length < 8}>
+        <Button type="submit" variant="primary" className="w-full justify-center" loading={busy} disabled={!f.secret || !f.email || f.password.length < 10}>
           Create admin account
         </Button>
       </form>

@@ -9,7 +9,7 @@
  */
 import { Hono } from 'hono';
 import type { AppEnv } from '../types';
-import { requireRole } from '../lib/auth';
+import { requireRole, requireSession } from '../lib/auth';
 import { logEvent } from '../lib/events';
 import { badRequest, jsonBody, notFound } from '../lib/http';
 import { createBackup, isBackupKey, listBackups, restoreBackup, RestoreError } from './core/backup';
@@ -53,7 +53,7 @@ export const backupApi = new Hono<AppEnv>()
     return c.json({ ok: true });
   })
 
-  .post('/restore', async (c) => {
+  .post('/restore', requireSession('Restore backups'), async (c) => {
     const body = await jsonBody<{ key?: string; confirm?: string }>(c.req);
     if (!isBackupKey(body.key)) badRequest('Choose a backup to restore');
     if (body.confirm !== 'RESTORE') badRequest('Type RESTORE to confirm');

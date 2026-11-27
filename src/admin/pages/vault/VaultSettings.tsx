@@ -8,6 +8,7 @@ import { Switch } from '@cloudflare/kumo/components/switch';
 import { CheckCircle, Info, XCircle } from '@phosphor-icons/react';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
+import { useSession } from '../../lib/session';
 import { ErrorState, Loading, PageHeader, Section } from '../../components/ui';
 import { errorMessage } from '../../components/format';
 import { notify } from '../../components/toast';
@@ -28,6 +29,7 @@ export default function VaultSettings() {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<{ ok: boolean; msg: string } | null>(null);
+  const { refresh } = useSession();
 
   useEffect(() => {
     if (!data) return;
@@ -44,6 +46,7 @@ export default function VaultSettings() {
       const r = await api.put<VaultView>('/api/vault/settings', { api_key: key || undefined, enabled, record_usage: recordUsage });
       setKey('');
       setData(r);
+      void refresh(); // the sidebar lists the Vault once it has a key
       if (r.warning) notify.warning(r.warning);
       else notify.success('Riffology Vault settings saved');
     } catch (e) {

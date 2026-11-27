@@ -6,6 +6,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Tabs } from '@cloudflare/kumo/components/tabs';
 import { LinkSimple, ListBullets, ListNumbers, Paragraph, TextB, TextItalic, MarkdownLogo } from '@phosphor-icons/react';
+import { usePrompt } from './ConfirmDialog';
 import { notify } from './toast';
 
 export function htmlToText(html: string): string {
@@ -36,6 +37,7 @@ export function DescriptionEditor({
 }) {
   const [tab, setTab] = useState('write');
   const area = useRef<HTMLTextAreaElement>(null);
+  const [promptEl, ask] = usePrompt();
 
   const wrap = (before: string, after: string, placeholder = '') => {
     const el = area.current;
@@ -80,6 +82,7 @@ export function DescriptionEditor({
 
   return (
     <div className="overflow-hidden rounded-lg border border-kumo-line">
+      {promptEl}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kumo-line bg-kumo-recessed px-2 py-1.5">
         <Tabs
           variant="segmented"
@@ -104,9 +107,9 @@ export function DescriptionEditor({
               aria-label="Link"
               title="Link"
               disabled={disabled}
-              onClick={() => {
-                const url = prompt('Link address', 'https://');
-                if (url) wrap(`<a href="${url.replace(/"/g, '&quot;')}">`, '</a>', 'link text');
+              onClick={async () => {
+                const url = await ask({ title: 'Add a link', label: 'Link address', type: 'url', defaultValue: 'https://', confirmLabel: 'Add link' });
+                if (url) wrap(`<a href="${url.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">`, '</a>', 'link text');
               }}
             />
             <Button size="xs" variant="ghost" shape="square" icon={Paragraph} aria-label="Paragraph" title="Paragraph" disabled={disabled} onClick={() => wrap('<p>', '</p>')} />

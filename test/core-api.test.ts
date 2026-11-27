@@ -131,7 +131,11 @@ describe('core API', () => {
   let episodeId = 0;
 
   beforeAll(async () => {
-    const res = await admin('/api/auth/setup', { method: 'POST', json: { email: 'admin@example.com', password: 'correct horse battery' } });
+    // Without the deployment's SECRET_KEY nobody can claim a fresh deployment.
+    const anon = client();
+    expect((await anon('/api/auth/setup', { method: 'POST', json: { email: 'evil@example.com', password: 'correct horse battery' } })).status).toBe(403);
+    expect((await anon('/api/auth/setup', { method: 'POST', json: { email: 'evil@example.com', password: 'correct horse battery', secret_key: 'guess' } })).status).toBe(403);
+    const res = await admin('/api/auth/setup', { method: 'POST', json: { email: 'admin@example.com', password: 'correct horse battery', secret_key: env.SECRET_KEY } });
     expect(res.status).toBe(200);
   });
 
@@ -227,7 +231,8 @@ describe('core API', () => {
     const create = await admin('/api/uploads', { method: 'POST', json: { purpose: 'audio', episode_id: episodeId, filename: 'pilot.mp3', content_type: 'audio/mpeg', size: mp3.byteLength } });
     expect(create.status).toBe(201);
     const up = await create.json<{ id: string; key: string; part_size: number }>();
-    expect(up.key).toBe('audio/riff-1-the-pilot.mp3');
+    // Unreleased audio gets an unguessable key.
+    expect(up.key).toMatch(/^audio\/riff-1-the-pilot-[a-z2-9]{10}\.mp3$/);
     const put = await admin(`/api/uploads/${up.id}/parts/1`, { method: 'PUT', body: mp3 });
     expect(put.status).toBe(200);
     const status = await (await admin(`/api/uploads/${up.id}`)).json<{ parts: unknown[] }>();
@@ -268,15 +273,23 @@ describe('core API', () => {
     const dist = await d.json<{ itunes_show_id: string; links: { id: string; show: boolean }[] }>();
     expect(dist.itunes_show_id).toBe('1691556696');
     expect(dist.links.find((l) => l.id === 'spotify')!.show).toBe(false);
+    // QWA has no default instance: the script URL is required.
+    const noUrl = await admin('/api/podcast/website', { method: 'PUT', json: { analytics: { qwa_enabled: true, qwa_site: 'example.com' } } });
+    expect(noUrl.status).toBe(400);
     const w = await admin('/api/podcast/website', {
       method: 'PUT',
-      json: { theme: { preset: 'riffology', tokens: { accent: '#ff0000' } }, analytics: { qwa_enabled: true, qwa_site: 'example.com' } },
+      json: {
+        theme: { preset: 'riffology', tokens: { accent: '#ff0000' } },
+        analytics: { qwa_enabled: true, qwa_site: 'example.com', qwa_script_url: 'https://qwa.example.com/t.js' },
+      },
     });
     expect(w.status).toBe(200);
     const site = await w.json<{ theme: { preset: string }; analytics: { qwa_enabled: boolean; qwa_script_url: string } }>();
     expect(site.theme.preset).toBe('riffology');
     expect(site.analytics.qwa_enabled).toBe(true);
-    expect(site.analytics.qwa_script_url).toBe('https://analytics.bzwrd.co.uk/t.js');
+    expect(site.analytics.qwa_script_url).toBe('https://qwa.example.com/t.js');
+    // Clearing the URL while QWA is on is refused too.
+    expect((await admin('/api/podcast/website', { method: 'PUT', json: { analytics: { qwa_script_url: '' } } })).status).toBe(400);
     const bad = await admin('/api/podcast/website', { method: 'PUT', json: { theme: { preset: 'default', tokens: { accent: 'red; } body {' } } } });
     expect(bad.status).toBe(400);
   });

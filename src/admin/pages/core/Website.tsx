@@ -29,7 +29,6 @@ interface Resp {
   theme: ThemeConfig;
   analytics: WebsiteAnalytics;
   public_url: string;
-  qwa_default_script_url: string;
 }
 
 interface Draft {
@@ -379,7 +378,14 @@ export default function Website() {
               {analytics.qwa_enabled && (
                 <FieldGrid>
                   <Input label="Site" placeholder="example.com" value={analytics.qwa_site} onChange={(e) => setA('qwa_site', e.target.value)} />
-                  <Input label="Script URL" placeholder={data.qwa_default_script_url} value={analytics.qwa_script_url} onChange={(e) => setA('qwa_script_url', e.target.value)} />
+                  <Input
+                    label="Script URL"
+                    placeholder="https://analytics.example.com/t.js"
+                    required
+                    value={analytics.qwa_script_url}
+                    onChange={(e) => setA('qwa_script_url', e.target.value)}
+                    description="The tracker script of the QWA instance you use."
+                  />
                 </FieldGrid>
               )}
               <p className="text-xs text-kumo-subtle">Takes over from Plausible when both are on.</p>

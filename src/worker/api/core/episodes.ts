@@ -7,7 +7,8 @@ import { getEpisode, getPodcast, isPublished, mediaUrl, publicOrigin, thumbKey, 
 import { nowIso, parseUtc, toIso, zonedParts, zonedToUtc } from '../../lib/time';
 import { startJob } from '../../jobs/queue';
 import { correctEpisodeDescription } from '../../integrations/zen/description';
-import { cleanLine, intOrNull, isHttpUrl, sanitizeText, shortId, slugify } from './text';
+import { isMediaKey, isPublicMediaKey, mediaSuffix } from '../../lib/media-keys';
+import { cleanLine, intOrNull, isHttpUrl, sanitizeText, slugify } from './text';
 
 export type EpisodeStatus = Episode['status'];
 export const STATUSES: EpisodeStatus[] = ['draft', 'scheduled', 'published', 'archived'];
@@ -37,11 +38,12 @@ export async function uniqueSlug(db: D1Database, text: string, excludeId?: numbe
   for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
 }
 
-/** A fresh R2 key `<prefix><slug>.<ext>` that no object uses yet (adds a short suffix if needed). */
-export async function freshKey(bucket: R2Bucket, prefix: string, slug: string, ext: string): Promise<string> {
-  const plain = `${prefix}${slug}.${ext}`;
-  if (!(await bucket.head(plain))) return plain;
-  return `${prefix}${slug}-${shortId()}.${ext}`;
+/**
+ * A fresh R2 key `<prefix><slug>-<random>.<ext>`. The random part keeps unreleased media (a draft's
+ * audio, a scheduled episode's transcript) from being found at a guessable /media URL.
+ */
+export function freshKey(prefix: string, slug: string, ext: string): string {
+  return `${prefix}${slug}-${mediaSuffix()}.${ext}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -183,8 +185,9 @@ export function validateEpisodeFields(body: Record<string, unknown>, current?: E
   if (has('artwork_key')) {
     const k = body.artwork_key;
     if (k === null || k === '') p.artwork_key = null;
-    else if (typeof k !== 'string' || k.includes('..') || k.startsWith('/')) fail('Invalid artwork key');
-    else p.artwork_key = k;
+    // Only the episode's current file or public media (never backups or other private objects).
+    else if (k !== current?.artwork_key && !isPublicMediaKey(k)) fail('Invalid artwork key');
+    else p.artwork_key = k as string;
   }
   return p;
 }
@@ -315,7 +318,8 @@ export async function insertEpisode(db: D1Database, data: NewEpisode): Promise<n
 export async function deleteUnusedMedia(env: Env, keys: (string | null | undefined)[], exceptEpisodeId: number): Promise<void> {
   const toDelete: string[] = [];
   for (const k of keys) {
-    if (!k) continue;
+    // Only ever media: never a backup or other private object, whatever an episode row says.
+    if (!k || !isMediaKey(k)) continue;
     const used = await first<{ n: number }>(
       env.DB,
       `SELECT (SELECT COUNT(*) FROM episodes WHERE id != ? AND (audio_key = ? OR artwork_key = ? OR transcript_key = ?))

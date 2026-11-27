@@ -9,6 +9,7 @@
  * in the Markdown becomes plain text and images are dropped.
  */
 import { Lexer, type Token, type Tokens } from 'marked';
+import { safeLink } from './safe-url';
 
 export type BlockTag = 'p' | 'h2' | 'h3' | 'h4' | 'h5' | 'ul' | 'ol' | 'li' | 'blockquote' | 'hr' | 'table' | 'thead' | 'tbody' | 'tr' | 'th' | 'td';
 export type InlineTag = 'strong' | 'em' | 'code' | 'del' | 'br' | 'a';
@@ -37,11 +38,8 @@ export type MdNode =
   | { t: 'chart'; spec: ChartSpec }
   | { t: 'stats'; items: StatItem[] };
 
-const SAFE_URL = /^(https?:\/\/|mailto:|\/(?!\/)|#)/i;
-
 export function safeHref(href: string | null | undefined): string | null {
-  const h = (href ?? '').trim();
-  return SAFE_URL.test(h) ? h : null;
+  return safeLink(href, { mailto: true, fragment: true });
 }
 
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/;

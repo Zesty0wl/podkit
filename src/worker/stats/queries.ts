@@ -24,6 +24,7 @@ import { getSetting } from '../lib/settings';
 import { CATEGORY_SQL } from './counting';
 import { OTHER_PLATFORMS, PLATFORM_SLOTS, isBot, platformLabel, platformSlot } from './classify';
 import { countryFlag, countryName } from './countries';
+import { ipHash } from './privacy';
 
 // ---------------------------------------------------------------------------
 // Plumbing
@@ -1487,10 +1488,9 @@ export async function databaseStats(db: D1Database) {
   };
 }
 
-function listenerId(ip: string, ua: string): Promise<string> {
-  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${ip}:${ua}`)).then((b) =>
-    Array.from(new Uint8Array(b).slice(0, 3), (x) => x.toString(16).padStart(2, '0')).join(''),
-  );
+/** Keyed (HMAC, like maskIp) so the short id can't be brute-forced back to an IP. */
+async function listenerId(ip: string, ua: string, secret: string): Promise<string> {
+  return (await ipHash(`${ip}:${ua}`, secret)).slice(0, 6);
 }
 
 const mb = (n: number) => (n / 1048576).toFixed(1);
@@ -1498,9 +1498,9 @@ const mb = (n: number) => (n / 1048576).toFixed(1);
 /**
  * Most recent audio requests (all categories, YouTube excluded), as the old "recent listens"
  * panels showed them: download_type is bot, duplicate or listen; listener_id is a 6-character
- * hash of IP + user agent.
+ * keyed hash of IP + user agent (`secret` is the deployment's SECRET_KEY).
  */
-export async function recentDownloads(db: D1Database, labels: Labels, opts: { episodeId?: number; limit?: number; showBots?: boolean } = {}) {
+export async function recentDownloads(db: D1Database, labels: Labels, opts: { secret: string; episodeId?: number; limit?: number; showBots?: boolean }) {
   const limit = Math.max(1, Math.min(500, opts.limit ?? 100));
   const where = [`source = 'media'`, `is_metadata = 0`, `is_filtered = 0`];
   const params: Param[] = [];
@@ -1542,7 +1542,7 @@ export async function recentDownloads(db: D1Database, labels: Labels, opts: { ep
         referrer: e.referrer,
         user_agent: e.user_agent,
         download_type: num(r.is_bot) || isBot(e.user_agent) ? 'bot' : num(r.is_unique) ? 'listen' : 'duplicate',
-        listener_id: e.ip ? await listenerId(e.ip, e.user_agent) : '',
+        listener_id: e.ip ? await listenerId(e.ip, e.user_agent, opts.secret) : '',
         byte_range: total ? `${mb(num(r.bytes_start))}-${mb(num(r.bytes_end))}/${mb(total)}MB` : '',
         complete: e.complete,
       };
@@ -1585,8 +1585,10 @@ export interface DownloadLogOptions {
   start?: string;
   end?: string;
   category?: string;
-  /** Free text: matched against user agent, file, referrer, network owner, city and IP. */
+  /** Free text: matched against user agent, file, referrer, network owner, city (and IP when searchIp). */
   search?: string;
+  /** Also match `search` against raw IPs. Admins only: anyone else could recover an address digit by digit. */
+  searchIp?: boolean;
   episodeId?: number;
   platform?: string;
   country?: string;
@@ -1639,8 +1641,9 @@ export async function downloadLog(db: D1Database, labels: Labels, o: DownloadLog
   }
   if (o.search) {
     const like = `%${o.search.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
-    where.push(`(user_agent LIKE ? ESCAPE '\\' OR filename LIKE ? ESCAPE '\\' OR referrer LIKE ? ESCAPE '\\' OR as_org LIKE ? ESCAPE '\\' OR city LIKE ? ESCAPE '\\' OR ip LIKE ? ESCAPE '\\')`);
-    params.push(like, like, like, like, like, like);
+    const cols = ['user_agent', 'filename', 'referrer', 'as_org', 'city', ...(o.searchIp ? ['ip'] : [])];
+    where.push(`(${cols.map((col) => `${col} LIKE ? ESCAPE '\\'`).join(' OR ')})`);
+    params.push(...cols.map(() => like));
   }
   if (o.before) {
     const [ts, id] = o.before.split('|');

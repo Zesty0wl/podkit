@@ -69,9 +69,9 @@ export default function SetPassword() {
       <form onSubmit={submit} className="space-y-4">
         {error && <Banner variant="error" icon={<WarningCircle weight="fill" />} description={error} />}
         <input type="text" autoComplete="username" value={d.email} readOnly hidden />
-        <Input label="New password" type="password" autoComplete="new-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} description="At least 8 characters." />
+        <Input label="New password" type="password" autoComplete="new-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} description="At least 10 characters." />
         <Input label="Confirm password" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-        <Button type="submit" variant="primary" className="w-full justify-center" loading={busy} disabled={password.length < 8 || !confirm}>
+        <Button type="submit" variant="primary" className="w-full justify-center" loading={busy} disabled={password.length < 10 || !confirm}>
           Set password and sign in
         </Button>
       </form>

@@ -4,6 +4,8 @@ import type { AppEnv } from '../../types';
 import { first } from '../../lib/db';
 import { getPodcast, thumbKey } from '../../lib/podcast';
 import { mediaPath } from './episodes';
+import { getAiSettings, isProviderId } from '../../integrations/ai';
+import { getVaultSettings } from '../../integrations/vault/client';
 
 export const APP_VERSION = '1.0.0-alpha.1';
 
@@ -12,6 +14,17 @@ export interface SessionInfo {
   podcast: { title: string; artwork_url: string | null; public_url: string; setup_completed: boolean } | null;
   needs_setup: boolean;
   version: string;
+  /** Optional integrations that are set up, so the console can hide what can't work (signed in only). */
+  features: { ai: boolean; vault: boolean } | null;
+}
+
+/** Cheap checks (no decryption): a provider with a stored key; a stored Vault API key. */
+async function features(db: D1Database): Promise<NonNullable<SessionInfo['features']>> {
+  const [ai, vault] = await Promise.all([getAiSettings(db), getVaultSettings(db)]);
+  return {
+    ai: isProviderId(ai.provider) && !!ai[`${ai.provider}_api_key`],
+    vault: !!vault.api_key_enc,
+  };
 }
 
 export async function needsFirstAdmin(db: D1Database): Promise<boolean> {
@@ -42,5 +55,6 @@ export async function sessionInfo(c: Context<AppEnv>, user = c.var.user): Promis
     podcast,
     needs_setup: needs,
     version: APP_VERSION,
+    features: user ? await features(c.env.DB) : null,
   };
 }

@@ -10,6 +10,7 @@ import { ArrowLeft, Copy, DownloadSimple, MagnifyingGlass, Trash, Warning } from
 import { api } from '../../lib/api';
 import { useApi, useJob } from '../../lib/hooks';
 import { Link, navigate, useParams } from '../../lib/router';
+import { useConfirm } from '../../components/ConfirmDialog';
 import { errorMessage, formatDateTime, formatTokens, JobProgress, RESPONSE_TYPES, responseLabel } from './common';
 import ZenMarkdown from './ZenMarkdown';
 
@@ -65,6 +66,7 @@ export default function ZenResponse() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [confirmEl, confirm] = useConfirm();
 
   const startDeepDive = async () => {
     if (!data) return;
@@ -81,7 +83,8 @@ export default function ZenResponse() {
   };
 
   const remove = async () => {
-    if (!data || !confirm('Delete this report? This cannot be undone.')) return;
+    if (!data) return;
+    if (!(await confirm({ title: 'Delete this report?', description: 'This cannot be undone.', confirmLabel: 'Delete', destructive: true }))) return;
     try {
       await api.del(`/api/zen/responses/${data.id}`);
       navigate('/admin/zen');
@@ -115,6 +118,7 @@ export default function ZenResponse() {
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6 p-4 sm:p-6">
+      {confirmEl}
       <Link href="/admin/zen" className="flex items-center gap-1 text-sm text-kumo-link">
         <ArrowLeft size={14} /> Zen insights
       </Link>

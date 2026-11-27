@@ -59,6 +59,13 @@ export const PAUSE_PATHS: string[][] = [
 
 const KEY_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
 
+/**
+ * Docker PodKit fell back to this Quick Web Analytics script when a show set none. PodKit has no
+ * default instance, so an imported show that uses QWA gets the old URL written explicitly and keeps
+ * reporting to the same place.
+ */
+export const LEGACY_QWA_SCRIPT_URL = 'https://analytics.bzwrd.co.uk/t.js';
+
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -121,6 +128,14 @@ export async function mapLegacySettings(
       continue;
     }
     out.docs[key] = isObj(value) ? stripLegacyEnc(value) : value;
+  }
+  const has = (v: unknown) => typeof v === 'string' && !!v.trim();
+  if (('analytics_qwa_enabled' in out.docs || 'analytics_qwa_site' in out.docs) && !has(out.docs.analytics_qwa_script_url)) {
+    out.docs.analytics_qwa_script_url = LEGACY_QWA_SCRIPT_URL;
+  }
+  const analyticsDoc = out.docs.analytics;
+  if (isObj(analyticsDoc) && ('qwa_enabled' in analyticsDoc || 'qwa_site' in analyticsDoc) && !has(analyticsDoc.qwa_script_url)) {
+    analyticsDoc.qwa_script_url = LEGACY_QWA_SCRIPT_URL;
   }
   for (const path of DROPPED_PATHS) {
     const parent = getPath(out.docs, path.slice(0, -1));

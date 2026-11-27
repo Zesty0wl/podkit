@@ -162,8 +162,6 @@ export const PLATFORMS: { key: string; name: string; icon: string }[] = [
   { key: 'podcastindex', name: 'Podcast Index', icon: 'podcastindex.svg' },
 ];
 
-export const DEFAULT_QWA_SCRIPT = 'https://analytics.bzwrd.co.uk/t.js';
-
 const truthy = (v: unknown) => v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const httpsUrl = (v: unknown) => {
@@ -216,8 +214,9 @@ export async function loadSiteSettings(db: D1Database): Promise<SiteSettings> {
 
   // QWA replaces Plausible when both are on (it understands plausible() calls; both would double count).
   const qwaSite = str(flat.analytics_qwa_site);
-  const qwaScript = httpsUrl(flat.analytics_qwa_script_url) || DEFAULT_QWA_SCRIPT;
-  const qwa = truthy(flat.analytics_qwa_enabled) && qwaSite ? { site: qwaSite, script: qwaScript } : null;
+  // No built-in instance: QWA only runs with a script URL of the show's own choosing.
+  const qwaScript = httpsUrl(flat.analytics_qwa_script_url);
+  const qwa = truthy(flat.analytics_qwa_enabled) && qwaSite && qwaScript ? { site: qwaSite, script: qwaScript } : null;
   const pDomain = str(flat.analytics_plausible_domain);
   const pScript = httpsUrl(flat.analytics_plausible_script_url);
   const plausible = !qwa && truthy(flat.analytics_plausible_enabled) && pDomain && pScript ? { domain: pDomain, script: pScript } : null;

@@ -1,4 +1,5 @@
 /** Small text and formatting helpers for the public site. */
+import { safeLink } from '../../shared/safe-url';
 import { parseUtc, zonedParts } from '../lib/time';
 
 const NAMED: Record<string, string> = {
@@ -94,11 +95,7 @@ export function jsonForScript(value: unknown): string {
 
 /** Only http(s) URLs (or site-relative paths) are allowed into href/src attributes. */
 export function safeUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const u = url.trim();
-  if (/^https?:\/\//i.test(u)) return u;
-  if (/^\/(?!\/)/.test(u)) return u;
-  return null;
+  return safeLink(url);
 }
 
 export function xmlEscape(s: string): string {

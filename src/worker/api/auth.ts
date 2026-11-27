@@ -5,7 +5,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from '../types';
 import { createSession, destroySession, requireRole, revokeUserSessions } from '../lib/auth';
-import { hashPassword, sha256Hex, verifyPassword } from '../lib/crypto';
+import { hashPassword, safeEqual, sha256Hex, verifyPassword } from '../lib/crypto';
 import { first, run } from '../lib/db';
 import { logEvent } from '../lib/events';
 import { badRequest, clientIp, conflict, jsonBody, notFound } from '../lib/http';
@@ -13,15 +13,24 @@ import { nowIso } from '../lib/time';
 import { needsFirstAdmin, sessionInfo } from './core/session';
 import { cleanLine } from './core/text';
 
-export const MIN_PASSWORD = 8;
+export const MIN_PASSWORD = 10;
 const WINDOW_MIN = 15;
 const MAX_PER_IDENT = 10;
 const MAX_PER_IP = 50;
+/** Failures for one account from any number of IPs before it is locked for WINDOW_MIN minutes. */
+const MAX_PER_ACCOUNT = 20;
 
 export function checkPassword(pw: unknown): string {
   if (typeof pw !== 'string' || pw.length < MIN_PASSWORD) badRequest(`Password must be at least ${MIN_PASSWORD} characters`);
   if ((pw as string).length > 200) badRequest('Password is too long');
   return pw as string;
+}
+
+/** Display names double as sign-in names, so they must never look like (or be) an email address. */
+export function checkUsername(u: string): string {
+  if (u.length < 3) badRequest('Display name must be at least 3 characters');
+  if (u.includes('@')) badRequest('Display name can’t contain @');
+  return u;
 }
 
 export function checkEmail(v: unknown): string {
@@ -43,6 +52,24 @@ async function tooManyAttempts(db: D1Database, ip: string, ident: string): Promi
     since,
   );
   return (r?.mine ?? 0) >= MAX_PER_IDENT || (r?.all_ip ?? 0) >= MAX_PER_IP;
+}
+
+/** Recent failures for an account (by every name it can sign in with), from any IP. */
+async function accountFailures(db: D1Database, idents: string[]): Promise<number> {
+  const since = new Date(Date.now() - WINDOW_MIN * 60_000).toISOString();
+  const r = await first<{ n: number }>(
+    db,
+    `SELECT COUNT(*) AS n FROM login_attempts WHERE ident IN (${idents.map(() => '?').join(', ')}) AND ts > ?`,
+    ...idents,
+    since,
+  );
+  return r?.n ?? 0;
+}
+
+/** Constant-time check of the deployment's SECRET_KEY, which proves the caller deployed this Worker. */
+function isDeploymentSecret(env: Env, given: unknown): boolean {
+  const secret = env.SECRET_KEY;
+  return typeof given === 'string' && !!given && !!secret && safeEqual(given.trim(), secret);
 }
 
 export const authApi = new Hono<AppEnv>()
@@ -69,6 +96,12 @@ export const authApi = new Hono<AppEnv>()
       ident,
       ident,
     );
+    // Per account, whatever the IP: guessing spread over many addresses still locks the account.
+    const idents = user ? [...new Set([user.email.toLowerCase(), user.username.toLowerCase()])] : [ident];
+    const failures = await accountFailures(db, idents);
+    if (failures >= MAX_PER_ACCOUNT) {
+      throw new HTTPException(429, { message: `Too many failed sign-ins for this account. Try again in ${WINDOW_MIN} minutes.` });
+    }
     // Always run a hash so response time doesn't reveal whether the account exists.
     const ok = user?.password_hash
       ? await verifyPassword(password, user.password_hash)
@@ -76,10 +109,13 @@ export const authApi = new Hono<AppEnv>()
     if (!user || !ok) {
       await run(db, 'INSERT INTO login_attempts (ip, ident, ts) VALUES (?, ?, ?)', ip, ident, new Date().toISOString());
       await logEvent(db, 'auth', 'Failed sign-in', { level: 'warn', data: { ident, ip } });
+      if (user && failures + 1 === MAX_PER_ACCOUNT) {
+        await logEvent(db, 'auth', `Sign-ins for ${user.username} locked for ${WINDOW_MIN} minutes after ${MAX_PER_ACCOUNT} failures`, { level: 'warn', userId: user.id });
+      }
       throw new HTTPException(401, { message: 'Incorrect email or password' });
     }
     if (!user.is_active) throw new HTTPException(403, { message: 'This account has been deactivated. Ask an admin to restore it.' });
-    await run(db, 'DELETE FROM login_attempts WHERE ip = ? AND ident = ?', ip, ident);
+    await run(db, `DELETE FROM login_attempts WHERE ident IN (${idents.map(() => '?').join(', ')}) OR (ip = ? AND ident = ?)`, ...idents, ip, ident);
     await createSession(c, user.id);
     await logEvent(db, 'auth', `${user.username} signed in`, { userId: user.id });
     return c.json(await sessionInfo(c, { id: user.id, username: user.username, email: user.email, role: user.role }));
@@ -90,13 +126,25 @@ export const authApi = new Hono<AppEnv>()
     return c.json({ ok: true });
   })
 
-  // First run only: create the first admin and sign them in.
+  // First run only: create the first admin and sign them in. Whoever deployed the Worker proves it
+  // with the SECRET_KEY they set, so nobody else can claim a fresh deployment first.
   .post('/setup', async (c) => {
-    const body = await jsonBody<{ email?: string; password?: string; username?: string }>(c.req);
+    const body = await jsonBody<{ email?: string; password?: string; username?: string; secret_key?: string }>(c.req);
+    if (!(await needsFirstAdmin(c.env.DB))) conflict('PodKit already has an admin. Sign in instead.');
+    if (!c.env.SECRET_KEY) badRequest('This deployment has no SECRET_KEY yet. Set one with “npm run secret:put” and try again.');
+    const ip = clientIp(c.req.raw) || 'unknown';
+    if (await tooManyAttempts(c.env.DB, ip, '(setup)')) {
+      throw new HTTPException(429, { message: `Too many attempts. Try again in ${WINDOW_MIN} minutes.` });
+    }
+    if (!isDeploymentSecret(c.env, body.secret_key)) {
+      await run(c.env.DB, 'INSERT INTO login_attempts (ip, ident, ts) VALUES (?, ?, ?)', ip, '(setup)', new Date().toISOString());
+      await logEvent(c.env.DB, 'auth', 'First-run setup refused: wrong secret key', { level: 'warn', data: { ip } });
+      throw new HTTPException(403, { message: 'That isn’t this deployment’s SECRET_KEY' });
+    }
     const email = checkEmail(body.email);
     const password = checkPassword(body.password);
     const username = cleanLine(body.username, 60) || email.split('@')[0];
-    if (!(await needsFirstAdmin(c.env.DB))) conflict('PodKit already has an admin. Sign in instead.');
+    checkUsername(username);
     const hash = await hashPassword(password);
     // Guarded insert: only succeeds while the users table is still empty (no race with a second tab).
     const r = await first<{ id: number }>(
@@ -171,13 +219,15 @@ export const authApi = new Hono<AppEnv>()
   .patch('/profile', requireRole('report'), async (c) => {
     const body = await jsonBody<{ username?: string; email?: string }>(c.req);
     const me = c.var.user!;
-    const username = body.username === undefined ? me.username : cleanLine(body.username, 60);
-    if (username.length < 3) badRequest('Display name must be at least 3 characters');
+    const username = body.username === undefined ? me.username : checkUsername(cleanLine(body.username, 60));
     const email = body.email === undefined ? me.email : checkEmail(body.email);
+    // A name equal to someone's email (or the reverse) would make sign-in ambiguous.
     const clash = await first<{ id: number }>(
       c.env.DB,
-      'SELECT id FROM users WHERE id != ? AND (username = ? COLLATE NOCASE OR email = ?)',
+      'SELECT id FROM users WHERE id != ? AND (username = ? COLLATE NOCASE OR email = ? OR email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE)',
       me.id,
+      username,
+      email,
       username,
       email,
     );

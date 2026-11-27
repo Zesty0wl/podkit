@@ -203,7 +203,7 @@ export const statsApi = new Hono<AppEnv>()
     const ref = c.req.query('episode');
     const episodeId = ref ? resolveEpisode(labels, ref) : undefined;
     if (ref && !episodeId) notFound('Episode not found');
-    return json(c, await recentDownloads(c.env.DB, labels, { episodeId: episodeId ?? undefined, limit: Number(c.req.query('limit')) || 100, showBots: c.req.query('show_bots') === 'true' }));
+    return json(c, await recentDownloads(c.env.DB, labels, { secret: c.env.SECRET_KEY, episodeId: episodeId ?? undefined, limit: Number(c.req.query('limit')) || 100, showBots: c.req.query('show_bots') === 'true' }));
   })
 
   /** How requests were counted over the last 7 days (listen, duplicate, bot, metadata, filtered). */
@@ -240,6 +240,7 @@ export const statsApi = new Hono<AppEnv>()
       end: p.get('end') ?? undefined,
       category: p.get('category') ?? undefined,
       search: p.get('q') ?? undefined,
+      searchIp: isAdmin(c),
       episodeId,
       platform: p.get('platform') ?? undefined,
       country: p.get('country') ?? undefined,

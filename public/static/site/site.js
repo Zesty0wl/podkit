@@ -7,7 +7,8 @@
 
   var cfg = {};
   try {
-    var cfgEl = d.getElementById('pk-config');
+    // Only the server-rendered block in <head>: an element elsewhere with the same id can't stand in for it.
+    var cfgEl = d.querySelector('head > script[type="application/json"]#pk-config');
     if (cfgEl) cfg = JSON.parse(cfgEl.textContent || '{}');
   } catch (e) { /* ignore */ }
 

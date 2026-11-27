@@ -10,7 +10,7 @@ import { redactSecrets, sealSecret } from '../../lib/settings';
 import { getEpisode, mediaUrl } from '../../lib/podcast';
 import { logEvent } from '../../lib/events';
 import { ArtworkError, storeArtwork } from '../../api/core/images';
-import { shortId } from '../../api/core/text';
+import { mediaSuffix } from '../../lib/media-keys';
 import {
   VaultClient,
   VaultError,
@@ -143,7 +143,7 @@ vaultApi.post('/import', async (c) => {
   }
   let stored;
   try {
-    stored = await storeArtwork(c.env, bytes, `artwork/${base}-${shortId()}`, { strict: false });
+    stored = await storeArtwork(c.env, bytes, `artwork/${base}-${mediaSuffix()}`, { strict: false });
   } catch (err) {
     if (err instanceof ArtworkError) return c.json({ error: err.message }, 422);
     throw err;

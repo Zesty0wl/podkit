@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Input } from '@cloudflare/kumo/components/input';
 import { api } from '../../lib/api';
+import { Link } from '../../lib/router';
 import { useSession } from '../../lib/session';
 import { notify } from '../../components/toast';
 import { PageHeader, Section } from '../../components/ui';
@@ -74,13 +75,27 @@ export default function Account() {
             </Button>
           </form>
         </Section>
-        <Section title="Password">
+        <Section
+          title="Password"
+          description={
+            <>
+              Changing it signs you out of other devices. API tokens keep working
+              {me.role === 'admin' ? (
+                <>
+                  : revoke them on the <Link href="/admin/mcp">MCP page</Link> if you need to.
+                </>
+              ) : (
+                '; ask an admin to revoke yours if you need to.'
+              )}
+            </>
+          }
+        >
           <form onSubmit={changePassword} className="space-y-4">
             <input type="text" autoComplete="username" value={me.email} readOnly hidden />
             <Input label="Current password" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
-            <Input label="New password" type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} description="At least 8 characters." />
+            <Input label="New password" type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} description="At least 10 characters." />
             <Input label="Confirm new password" type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} />
-            <Button type="submit" variant="primary" loading={busy === 'password'} disabled={!pw.current || pw.next.length < 8 || !pw.confirm}>
+            <Button type="submit" variant="primary" loading={busy === 'password'} disabled={!pw.current || pw.next.length < 10 || !pw.confirm}>
               Change password
             </Button>
           </form>

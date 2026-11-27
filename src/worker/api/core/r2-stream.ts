@@ -91,3 +91,37 @@ export async function fetchRemote(url: string, accept = '*/*'): Promise<Response
   if (!res.ok) throw new Error(`${url} returned HTTP ${res.status}`);
   return res;
 }
+
+/**
+ * Read a response body into memory, giving up (and cancelling the download) as soon as it passes
+ * `maxBytes`, so a hostile or broken server can't make us buffer an unbounded body.
+ */
+export async function readCapped(res: Response, maxBytes: number, what: string): Promise<Uint8Array> {
+  const tooBig = () => new Error(`The ${what} is larger than the ${Math.round(maxBytes / 1048576)} MB limit`);
+  const declared = Number(res.headers.get('Content-Length') ?? 0);
+  if (declared > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw tooBig();
+  }
+  if (!res.body) return new Uint8Array(0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw tooBig();
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}

@@ -27,7 +27,8 @@ import {
 import { ArtworkError, storeArtwork } from './core/images';
 import { readUploadedFile } from './core/request';
 import { storeTranscript, toVtt, TranscriptError } from './core/transcripts';
-import { cleanLine, shortId } from './core/text';
+import { cleanLine } from './core/text';
+import { mediaSuffix } from '../lib/media-keys';
 
 type Row = Record<string, unknown>;
 
@@ -346,7 +347,7 @@ export const episodesApi = new Hono<AppEnv>()
   .post('/:id/artwork', requireRole('editor'), async (c) => {
     const ep = await load(c.env.DB, c.req.param('id'));
     const file = await readUploadedFile(c, 20 * 1024 * 1024);
-    const stored = await guard(() => storeArtwork(c.env, file.bytes, `artwork/${ep.slug}-${shortId()}`, { strict: true }));
+    const stored = await guard(() => storeArtwork(c.env, file.bytes, `artwork/${ep.slug}-${mediaSuffix()}`, { strict: true }));
     await writeEpisode(c.env.DB, ep.id, { artwork_key: stored.key, meta: { ...ep.meta, artwork_version: Math.floor(Date.now() / 1000) } });
     if (ep.artwork_key) await deleteUnusedMedia(c.env, [ep.artwork_key, thumbKey(ep.artwork_key)], ep.id);
     await logEvent(c.env.DB, 'episodes', `New artwork for “${ep.title}”`, { userId: c.var.user!.id, data: { episodeId: ep.id } });
@@ -379,7 +380,7 @@ export const episodesApi = new Hono<AppEnv>()
     const ep = await load(c.env.DB, c.req.param('id'));
     const file = await readUploadedFile(c, 10 * 1024 * 1024);
     const vtt = await guard(() => toVtt(new TextDecoder().decode(file.bytes), file.name));
-    const key = await freshKey(c.env.MEDIA, 'transcripts/', ep.slug, 'vtt');
+    const key = freshKey('transcripts/', ep.slug, 'vtt');
     await storeTranscript(c.env.MEDIA, key, vtt);
     await writeEpisode(c.env.DB, ep.id, { transcript_key: key });
     if (ep.transcript_key && ep.transcript_key !== key) await deleteUnusedMedia(c.env, [ep.transcript_key], ep.id);

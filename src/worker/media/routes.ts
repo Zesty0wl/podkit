@@ -29,9 +29,8 @@ import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../types';
 import { clientIp } from '../lib/http';
 import { isAudioKey, recordDownload } from '../stats/counting';
+import { isPrivateKey } from '../lib/media-keys';
 import { parseRange, resolveRange } from './range';
-
-export const PRIVATE_PREFIXES = ['backups/', '_private/', 'private/', 'tmp/', 'imports/'];
 
 const TYPES: Record<string, string> = {
   mp3: 'audio/mpeg',
@@ -69,7 +68,7 @@ function decodeKey(path: string, prefix: string): string | null {
   try {
     const key = raw.split('/').map(decodeURIComponent).join('/');
     if (!key || key.startsWith('/') || key.split('/').some((s) => s === '..' || s === '.')) return null;
-    if (PRIVATE_PREFIXES.some((p) => key.startsWith(p))) return null;
+    if (isPrivateKey(key)) return null;
     return key;
   } catch {
     return null;
@@ -243,6 +242,7 @@ async function serveObject(c: Context<AppEnv>, key: string): Promise<Response> {
         rangeHeader: range ? req.headers.get('Range') : null,
         size,
         cf: req.cf as Partial<IncomingRequestCfProperties> | undefined,
+        preview: new URL(req.url).searchParams.get('preview') === '1',
       }),
     );
   }
@@ -272,8 +272,6 @@ const IMAGE_TYPES: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jp
  * one original lookup and one transform attempt per isolate for ten minutes.
  */
 const thumbFailures = new Map<string, { original: string | null; expires: number }>();
-/** Concurrent requests for the same missing thumbnail share one generation. */
-const thumbsInFlight = new Map<string, Promise<{ body: ArrayBuffer; type: string; generated: boolean } | null>>();
 
 function thumbHeaders(type: string, length: number): Headers {
   const h = new Headers({
@@ -337,17 +335,14 @@ async function makeThumb(c: Context<AppEnv>, thumb: string): Promise<{ body: Arr
 
 /** A requested _thumb.webp is missing: make it from the original (and store it), or serve the original. */
 async function serveMissingThumb(c: Context<AppEnv>, thumb: string): Promise<Response> {
-  let p = thumbsInFlight.get(thumb);
-  if (!p) {
-    p = makeThumb(c, thumb).finally(() => thumbsInFlight.delete(thumb));
-    thumbsInFlight.set(thumb, p);
-  }
-  const made = await p;
+  // Each request makes its own (no promise shared across requests: one cancelled request must not
+  // stall others). Concurrent first requests are rare; the stored thumbnail serves the rest.
+  const made = await makeThumb(c, thumb);
   if (!made) return notFoundResponse();
   const headers = thumbHeaders(made.type, made.body.byteLength);
   // A fallback original must not be cached as if it were the thumbnail for long.
   if (!made.generated) headers.set('Cache-Control', 'public, max-age=300');
-  return new Response(c.req.method === 'HEAD' ? null : made.body.slice(0), { status: 200, headers });
+  return new Response(c.req.method === 'HEAD' ? null : made.body, { status: 200, headers });
 }
 
 function preflight(): Response {

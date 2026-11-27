@@ -140,6 +140,14 @@ export async function resolveEpisode(ctx: ToolContext, ref: unknown): Promise<Ep
   return ep;
 }
 
+/**
+ * Status as listeners see it: a scheduled episode whose time has come is `published` (the stored
+ * status only changes when someone edits it). `is_live` says the same thing as a boolean.
+ */
+export function effectiveStatus(ep: Pick<Episode, 'status' | 'published_at'>): Episode['status'] {
+  return ep.status === 'scheduled' && isPublished(ep) ? 'published' : ep.status;
+}
+
 export async function episodeSummary(ctx: ToolContext, ep: Episode, downloads?: number): Promise<Record<string, unknown>> {
   const origin = await ctx.origin();
   const out: Record<string, unknown> = {
@@ -147,7 +155,7 @@ export async function episodeSummary(ctx: ToolContext, ep: Episode, downloads?: 
     title: ep.title,
     slug: ep.slug,
     guid: ep.guid,
-    status: ep.status,
+    status: effectiveStatus(ep),
     is_live: isPublished(ep),
     published_at: ep.published_at,
     episode_number: ep.episode_number,

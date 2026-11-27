@@ -17,6 +17,7 @@ import { mcpRoutes } from './mcp/routes';
 import { oauthRoutes } from './integrations/youtube/oauth';
 import { runScheduled } from './jobs/cron';
 import { transcriptWebhookRoutes } from './integrations/assemblyai/api';
+import { adminShell } from './lib/admin-shell';
 
 export { JobWorkflow } from './jobs/workflow';
 
@@ -55,15 +56,7 @@ app.route('/', mcpRoutes);
 // Kept at its Docker-era path so existing Google OAuth clients keep working.
 app.route('/', oauthRoutes);
 
-// Admin console (single-page app). Client-side routes all load the same shell.
-async function adminShell(c: import('hono').Context<AppEnv>) {
-  const res = await c.env.ASSETS.fetch(new URL('/admin/index.html', c.req.url));
-  const headers = new Headers(res.headers);
-  headers.set('Cache-Control', 'no-store');
-  headers.set('X-Frame-Options', 'DENY');
-  headers.set('Referrer-Policy', 'same-origin');
-  return new Response(res.body, { status: res.status, headers });
-}
+// Admin console (single-page app). Client-side routes all load the same shell (lib/admin-shell.ts).
 app.get('/admin', adminShell);
 app.get('/admin/*', adminShell);
 app.get('/login', (c) => c.redirect('/admin/login'));

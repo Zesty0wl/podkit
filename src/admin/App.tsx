@@ -148,7 +148,7 @@ export function App() {
   }
 
   return (
-    <SessionContext.Provider value={{ session: session ?? { user: null, podcast: null, needs_setup: false, version: '' }, refresh }}>
+    <SessionContext.Provider value={{ session: session ?? { user: null, podcast: null, needs_setup: false, version: '', features: null }, refresh }}>
       <LinkProvider component={AppLink}>
         <Toasty toastManager={toasts}>{body}</Toasty>
       </LinkProvider>
@@ -208,7 +208,9 @@ function Nav({ session }: { session: SessionInfo }) {
     if (isMobile) setOpenMobile(false);
   }, [loc.pathname, isMobile, setOpenMobile]);
   const active = activeHref(loc.pathname);
-  const groups = NAV.map((g) => ({ ...g, items: g.items.filter((i) => can(session.user, i.role)) })).filter((g) => g.items.length);
+  const groups = NAV.map((g) => ({ ...g, items: g.items.filter((i) => can(session.user, i.role) && (!i.feature || !!session.features?.[i.feature])) })).filter(
+    (g) => g.items.length,
+  );
   return (
     <Sidebar>
       <Sidebar.Header>

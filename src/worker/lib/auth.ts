@@ -118,6 +118,17 @@ export function requireRole(role: Role): MiddlewareHandler<AppEnv> {
   };
 }
 
+/**
+ * Refuse API tokens: account management, restores and token management need an admin signed in
+ * in the browser, so a leaked token can't create users, change passwords or replace the database.
+ */
+export function requireSession(what: string): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (c.var.authMethod === 'token') forbidden(`${what} from the admin console; API tokens can't do this`);
+    return next();
+  };
+}
+
 /** CSRF defence for cookie-authenticated writes: require same-origin Origin/Sec-Fetch-Site. */
 export const sameOrigin: MiddlewareHandler<AppEnv> = async (c, next) => {
   const m = c.req.method;

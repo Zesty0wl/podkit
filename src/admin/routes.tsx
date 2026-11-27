@@ -58,6 +58,8 @@ export interface NavItem {
   href: string;
   icon: string; // Phosphor icon name, resolved by the shell
   role: Role;
+  /** Only listed once this integration is set up (the page itself stays reachable by URL). */
+  feature?: 'vault';
 }
 export interface NavGroup {
   label: string;
@@ -90,7 +92,7 @@ export const NAV: NavGroup[] = [
       { label: 'Podcast Index', href: '/admin/podcastindex', icon: 'MagnifyingGlass', role: 'admin' },
       { label: 'AI & transcription', href: '/admin/ai', icon: 'Brain', role: 'admin' },
       { label: 'MCP server', href: '/admin/mcp', icon: 'Plugs', role: 'admin' },
-      { label: 'Riffology Vault', href: '/admin/vault', icon: 'Vault', role: 'admin' },
+      { label: 'Riffology Vault', href: '/admin/vault', icon: 'Vault', role: 'admin', feature: 'vault' },
     ],
   },
   {

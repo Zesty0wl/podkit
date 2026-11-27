@@ -4,6 +4,8 @@
  * removed with their content, and only a few attributes survive (URLs must be http(s), mailto,
  * site-relative or fragments).
  */
+import { safeLink } from '../../shared/safe-url';
+import { decodeEntities } from './text';
 
 const ALLOWED = new Set([
   'p', 'br', 'hr', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins', 'mark', 'small', 'sub', 'sup',
@@ -33,90 +35,98 @@ const ATTRS: Record<string, Set<string>> = {
 };
 
 const URL_ATTRS = new Set(['href', 'src', 'cite']);
+const VOID = new Set(['br', 'hr', 'img']);
 
-function safeHref(value: string, img: boolean): boolean {
-  // Browsers ignore control characters and whitespace inside schemes ("java\nscript:").
-  const v = value.replace(/[\u0000-\u0020\u007f-\u009f]/g, '').toLowerCase();
-  if (v.startsWith('https:') || v.startsWith('http:')) return true;
-  if (v.startsWith('/') && !v.startsWith('//')) return true;
-  if (!img && (v.startsWith('mailto:') || v.startsWith('#'))) return true;
-  return false;
+/** An allowed URL for an attribute value that has already been entity-decoded. */
+function safeHref(value: string, img: boolean): string | null {
+  return safeLink(value, { mailto: !img, fragment: !img });
 }
 
-/** Sanitise admin-authored HTML for display. `headingFloor` demotes headings (h1 -> h2 by default). */
+function escapeAttr(v: string): string {
+  return v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * Sanitise admin-authored HTML for display. `headingFloor` demotes headings (h1 -> h2 by default).
+ *
+ * HTMLRewriter is used only as the parser: the output is re-serialised from scratch rather than
+ * taken from the rewriter, so every tag in it is one we wrote, every attribute is double-quoted and
+ * escaped, text can't contain `<` or `>`, stray end tags vanish and open elements are closed.
+ */
 export async function sanitizeHtml(html: string | null | undefined, headingFloor = 2): Promise<string> {
   if (!html || !html.trim()) return '';
+  const out: string[] = [];
+  /** Open allowed elements, innermost last. Entries are objects so an end tag closes exactly its own element. */
+  const stack: { tag: string }[] = [];
+  let dropping = false;
+
+  const close = (entry: { tag: string }) => {
+    const at = stack.lastIndexOf(entry);
+    if (at < 0) return;
+    for (const e of stack.splice(at).reverse()) out.push(`</${e.tag}>`);
+  };
+
   const rewriter = new HTMLRewriter()
     .on('*', {
       element(el) {
+        if (dropping) return;
         const tag = el.tagName.toLowerCase();
         if (DROP.has(tag)) {
-          el.remove();
+          // Drop the element and everything in it, until the parser closes it.
+          try {
+            el.onEndTag(() => {
+              dropping = false;
+            });
+            dropping = true;
+          } catch {
+            /* void or self-closing: nothing inside it */
+          }
           return;
         }
-        if (!ALLOWED.has(tag)) {
-          el.removeAndKeepContent();
-          return;
-        }
+        if (!ALLOWED.has(tag)) return; // unwrapped: its content is kept
         const allowed = ATTRS[tag];
-        const attrs = [...el.attributes];
-        for (const [name, value] of attrs) {
+        const attrs: [string, string][] = [];
+        const seen = new Set<string>();
+        for (const [name, raw] of el.attributes) {
           const n = name.toLowerCase();
-          if (!allowed?.has(n) || (URL_ATTRS.has(n) && !safeHref(value, tag === 'img'))) el.removeAttribute(name);
+          if (!allowed?.has(n) || seen.has(n)) continue;
+          seen.add(n);
+          let value = decodeEntities(raw);
+          if (URL_ATTRS.has(n)) {
+            const safe = safeHref(value, tag === 'img');
+            if (safe === null) continue;
+            value = safe;
+          }
+          attrs.push([n, value]);
         }
-        const level = /^h([1-6])$/.exec(tag);
-        if (level && Number(level[1]) < headingFloor) el.tagName = `h${headingFloor}`;
-        if (tag === 'a' && el.getAttribute('href')) {
-          const href = el.getAttribute('href') || '';
-          if (/^https?:/i.test(href)) el.setAttribute('rel', 'noopener nofollow ugc');
+        if (tag === 'a') {
+          const href = attrs.find(([n]) => n === 'href')?.[1];
+          if (href && /^https?:/i.test(href)) attrs.push(['rel', 'noopener nofollow ugc']);
         }
         if (tag === 'img') {
-          if (!el.getAttribute('src')) {
-            el.remove();
-            return;
-          }
-          el.setAttribute('loading', 'lazy');
-          el.setAttribute('decoding', 'async');
+          if (!attrs.some(([n]) => n === 'src')) return;
+          attrs.push(['loading', 'lazy'], ['decoding', 'async']);
         }
-      },
-      comments(c) {
-        c.remove();
+        const level = /^h([1-6])$/.exec(tag);
+        const outTag = level && Number(level[1]) < headingFloor ? `h${headingFloor}` : tag;
+        out.push(`<${outTag}${attrs.map(([n, v]) => ` ${n}="${escapeAttr(v)}"`).join('')}>`);
+        if (VOID.has(tag)) return;
+        const entry = { tag: outTag };
+        try {
+          el.onEndTag(() => close(entry));
+        } catch {
+          /* written as self-closing: stays open until its parent closes */
+        }
+        stack.push(entry);
       },
     })
     .onDocument({
-      comments(c) {
-        c.remove();
-      },
-      doctype() {
-        /* ignored */
+      text(t) {
+        if (!dropping && t.text) out.push(t.text.replace(/</g, '&lt;').replace(/>/g, '&gt;'));
       },
     });
-  const out = await rewriter.transform(new Response(html)).text();
-  return balanceTags(out);
-}
-
-const VOID = new Set(['br', 'hr', 'img']);
-const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*\/?>/g;
-
-/**
- * Drop end tags that close nothing (a stray `</div>` or `</main>` would otherwise close the page's
- * own containers) and close anything left open, so the fragment is self-contained.
- */
-export function balanceTags(html: string): string {
-  const stack: string[] = [];
-  const out = html.replace(TAG_RE, (m, close: string, name: string) => {
-    const tag = name.toLowerCase();
-    if (!ALLOWED.has(tag)) return '';
-    if (VOID.has(tag)) return close ? '' : m;
-    if (!close) {
-      stack.push(tag);
-      return m;
-    }
-    const at = stack.lastIndexOf(tag);
-    if (at < 0) return '';
-    // Close any elements opened inside it that were left open.
-    const closing = stack.splice(at).reverse();
-    return closing.map((t) => `</${t}>`).join('');
-  });
-  return out + stack.reverse().map((t) => `</${t}>`).join('');
+  // Run the parser for its handlers; its own output is discarded.
+  await rewriter.transform(new Response(html)).arrayBuffer();
+  out.push(...stack.reverse().map((e) => `</${e.tag}>`));
+  return out.join('');
 }

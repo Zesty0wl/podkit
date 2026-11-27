@@ -9,7 +9,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from '../../types';
 import { badRequest, jsonBody } from '../../lib/http';
-import { PRIVATE_PREFIXES } from '../../media/routes';
+import { isPrivateKey, isSafeKeySyntax } from '../../lib/media-keys';
 
 export const PART_SIZE = 32 * 1024 * 1024; // what the importer uses; any size 5 MiB..MAX_PART_BYTES works
 export const MAX_PART_BYTES = 50 * 1024 * 1024;
@@ -17,11 +17,10 @@ export const MIN_PART_BYTES = 5 * 1024 * 1024;
 
 /** Validate an R2 key taken from a bundle (relative path, no traversal, not a private prefix). */
 export function checkKey(key: unknown): string {
-  if (typeof key !== 'string' || !key || new TextEncoder().encode(key).byteLength > 1024) badRequest('Invalid media key');
-  if (key.startsWith('/') || key.includes('\\') || /[\u0000-\u001f\u007f]/.test(key)) badRequest(`Invalid media key: ${key}`);
-  if (key.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) badRequest(`Invalid media key: ${key}`);
-  if (PRIVATE_PREFIXES.some((p) => key.startsWith(p))) badRequest(`Media key is in a private folder: ${key}`);
-  return key;
+  if (typeof key !== 'string' || !key) badRequest('Invalid media key');
+  if (!isSafeKeySyntax(key)) badRequest(`Invalid media key: ${key}`);
+  if (isPrivateKey(key as string)) badRequest(`Media key is in a private folder: ${key}`);
+  return key as string;
 }
 
 function meta(h: { sha256?: unknown; mtime?: unknown }): Record<string, string> {

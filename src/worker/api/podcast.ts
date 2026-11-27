@@ -24,12 +24,12 @@ import {
   distributionShowKey,
   distributionUrlKey,
   extractItunesId,
-  QWA_DEFAULT_SCRIPT_URL,
 } from '../../shared/website-settings';
 import { validatePersons, mediaPath } from './core/episodes';
 import { ArtworkError, deleteArtwork, storeArtwork } from './core/images';
 import { readUploadedFile } from './core/request';
-import { bool, cleanLine, isHttpUrl, isValidTimeZone, normaliseBaseUrl, sanitizeText, shortId } from './core/text';
+import { bool, cleanLine, isHttpUrl, isValidTimeZone, normaliseBaseUrl, sanitizeText } from './core/text';
+import { mediaSuffix } from '../lib/media-keys';
 import { EpisodeInputError } from './core/episodes';
 
 export const EXCLUDED_IPS_KEY = 'excluded_download_ips';
@@ -203,7 +203,7 @@ export const podcastApi = new Hono<AppEnv>()
     const before = await getPodcast(c.env.DB);
     let stored;
     try {
-      stored = await storeArtwork(c.env, file.bytes, `artwork/podcast-${shortId()}`, { strict: true });
+      stored = await storeArtwork(c.env, file.bytes, `artwork/podcast-${mediaSuffix()}`, { strict: true });
     } catch (e) {
       if (e instanceof ArtworkError) badRequest(e.message);
       throw e;
@@ -309,7 +309,6 @@ export const podcastApi = new Hono<AppEnv>()
       theme: p.theme,
       analytics: analyticsFromSettings(s),
       public_url: publicOrigin(p, c.req.url),
-      qwa_default_script_url: QWA_DEFAULT_SCRIPT_URL,
     });
   })
 
@@ -353,6 +352,7 @@ export const podcastApi = new Hono<AppEnv>()
         ['ga_enabled', 'bool'],
         ['ga_measurement_id', 'str'],
       ];
+      const updates: Partial<Record<keyof typeof ANALYTICS_KEYS, unknown>> = {};
       for (const [field, kind] of checks) {
         if (!(field in a)) continue;
         let v: unknown;
@@ -361,10 +361,15 @@ export const podcastApi = new Hono<AppEnv>()
           v = cleanLine(a[field], 500);
           if (kind === 'url' && v && !isHttpUrl(v)) badRequest(`${field.replace(/_/g, ' ')} must be a full https:// URL`);
         }
-        if (field === 'qwa_script_url' && !v) v = QWA_DEFAULT_SCRIPT_URL;
         if (field === 'ga_measurement_id' && v && !/^G-[A-Z0-9]{4,}$/i.test(v as string)) badRequest('Google Analytics ID must look like G-XXXXXXX');
-        await setSetting(db, ANALYTICS_KEYS[field], v);
+        updates[field] = v;
       }
+      // QWA has no default instance: turning it on needs the tracker URL of the instance you use.
+      const current = analyticsFromSettings(await getSettings(db, Object.values(ANALYTICS_KEYS)));
+      const qwaOn = 'qwa_enabled' in updates ? !!updates.qwa_enabled : current.qwa_enabled;
+      const qwaUrl = 'qwa_script_url' in updates ? (updates.qwa_script_url as string) : current.qwa_script_url;
+      if (qwaOn && !qwaUrl) badRequest('Enter the script URL of your Quick Web Analytics instance (https://…/t.js)');
+      for (const [field, v] of Object.entries(updates)) await setSetting(db, ANALYTICS_KEYS[field as keyof typeof ANALYTICS_KEYS], v);
     }
     await logEvent(db, 'podcast', `${c.var.user!.username} updated website settings`, { userId: c.var.user!.id });
     const p = await getPodcast(db);

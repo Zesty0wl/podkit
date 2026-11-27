@@ -14,7 +14,7 @@ export default defineConfig({
     client: {
       build: {
         rollupOptions: {
-          input: { admin: resolve(__dirname, 'admin/index.html') },
+          input: { admin: resolve(import.meta.dirname, 'admin/index.html') },
         },
       },
     },

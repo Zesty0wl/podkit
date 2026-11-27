@@ -8,8 +8,6 @@
 // Web analytics (one row per key; values are booleans or strings)
 // ---------------------------------------------------------------------------
 
-export const QWA_DEFAULT_SCRIPT_URL = 'https://analytics.bzwrd.co.uk/t.js';
-
 export const ANALYTICS_KEYS = {
   qwa_enabled: 'analytics_qwa_enabled',
   qwa_site: 'analytics_qwa_site',
@@ -25,6 +23,7 @@ export interface WebsiteAnalytics {
   /** Quick Web Analytics. Takes over from Plausible when both are enabled. */
   qwa_enabled: boolean;
   qwa_site: string;
+  /** Your QWA instance's tracker (https://…/t.js). No default: required when QWA is on. */
   qwa_script_url: string;
   plausible_enabled: boolean;
   plausible_domain: string;
@@ -40,7 +39,7 @@ export function analyticsFromSettings(rows: Record<string, unknown>): WebsiteAna
   return {
     qwa_enabled: b(ANALYTICS_KEYS.qwa_enabled),
     qwa_site: s(ANALYTICS_KEYS.qwa_site),
-    qwa_script_url: s(ANALYTICS_KEYS.qwa_script_url) || QWA_DEFAULT_SCRIPT_URL,
+    qwa_script_url: s(ANALYTICS_KEYS.qwa_script_url),
     plausible_enabled: b(ANALYTICS_KEYS.plausible_enabled),
     plausible_domain: s(ANALYTICS_KEYS.plausible_domain),
     plausible_script_url: s(ANALYTICS_KEYS.plausible_script_url),

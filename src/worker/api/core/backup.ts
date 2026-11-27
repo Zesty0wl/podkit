@@ -123,33 +123,39 @@ export function isBackupKey(key: unknown): key is string {
   return typeof key === 'string' && key.startsWith(BACKUP_PREFIX) && !key.includes('..') && key.length < 300;
 }
 
-/** Split a byte stream into text lines. */
+/** Longest line (one table row) a restore will hold in memory. */
+export const MAX_BACKUP_LINE = 8 * 1024 * 1024;
+
+/** Split a byte stream into text lines, refusing any line longer than MAX_BACKUP_LINE. */
 async function* lines(stream: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '';
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += value;
-    let nl: number;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl);
-      buf = buf.slice(nl + 1);
-      if (line.trim()) yield line;
+  const tooLong = () => new RestoreError('The backup file is damaged (a line is longer than 8 MB)');
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += value;
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        if (nl > MAX_BACKUP_LINE) throw tooLong();
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (line.trim()) yield line;
+      }
+      if (buf.length > MAX_BACKUP_LINE) throw tooLong();
     }
+    if (buf.trim()) yield buf;
+  } finally {
+    // Stopping early (an error, or a scan that found what it needed) must not leave the R2 read open.
+    await reader.cancel().catch(() => {});
   }
-  if (buf.trim()) yield buf;
 }
 
 export class RestoreError extends Error {}
 
-/**
- * Replace the tables in a snapshot with its rows. Tables not in the snapshot are left alone.
- * Every row is inserted with the columns that exist today, so older snapshots restore into a
- * newer schema.
- */
-export async function restoreBackup(env: Env, key: string): Promise<Record<string, number>> {
-  const db = env.DB;
+/** Open a snapshot: gzip or plain NDJSON, header checked. */
+async function openSnapshot(env: Env, key: string) {
   const head = await env.MEDIA.get(key, { range: { offset: 0, length: 2 } });
   if (!head) throw new RestoreError('Backup file not found');
   const magic = new Uint8Array(await head.arrayBuffer());
@@ -164,13 +170,56 @@ export async function restoreBackup(env: Env, key: string): Promise<Record<strin
   try {
     header = JSON.parse(first.value ?? '');
   } catch {
+    await iter.return(undefined);
     throw new RestoreError('This is not a PodKit backup file');
   }
-  if (header.format !== 'podkit-backup' || !Array.isArray(header.tables)) throw new RestoreError('This is not a PodKit backup file');
-  if ((header.version ?? 0) > 1) throw new RestoreError('This backup was made by a newer version of PodKit');
+  if (header.format !== 'podkit-backup' || !Array.isArray(header.tables)) {
+    await iter.return(undefined);
+    throw new RestoreError('This is not a PodKit backup file');
+  }
+  if ((header.version ?? 0) > 1) {
+    await iter.return(undefined);
+    throw new RestoreError('This backup was made by a newer version of PodKit');
+  }
+  return { tables: header.tables as string[], iter };
+}
 
+/** True if the snapshot has an active admin who can sign in (read before anything is deleted). */
+async function snapshotHasAdmin(env: Env, key: string): Promise<boolean> {
+  const { iter } = await openSnapshot(env, key);
+  try {
+    for await (const line of iter) {
+      let rec: { t?: string; r?: Record<string, unknown>; end?: boolean };
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        throw new RestoreError('The backup file is damaged (unreadable line)');
+      }
+      if (rec.end) break;
+      const r = rec.r;
+      if (rec.t === 'users' && r && r.role === 'admin' && Number(r.is_active ?? 1) !== 0 && r.password_hash) return true;
+    }
+    return false;
+  } finally {
+    await iter.return(undefined);
+  }
+}
+
+/**
+ * Replace the tables in a snapshot with its rows. Tables not in the snapshot are left alone.
+ * Every row is inserted with the columns that exist today, so older snapshots restore into a
+ * newer schema.
+ */
+export async function restoreBackup(env: Env, key: string): Promise<Record<string, number>> {
+  const db = env.DB;
+  const { tables: snapshotTables, iter } = await openSnapshot(env, key);
   const existing = new Set(await listTables(db));
-  const tables = header.tables.filter((t) => existing.has(t));
+  const tables = snapshotTables.filter((t) => existing.has(t));
+  // The snapshot replaces the users table: refuse one that would leave nobody able to sign in.
+  if (tables.includes('users') && !(await snapshotHasAdmin(env, key))) {
+    await iter.return(undefined);
+    throw new RestoreError('This backup has no active admin account with a password, so restoring it would lock everyone out');
+  }
   const cols = new Map<string, string[]>();
   for (const t of tables) cols.set(t, await columnsOf(db, t));
 

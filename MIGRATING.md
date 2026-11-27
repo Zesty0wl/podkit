@@ -92,9 +92,11 @@ npm run db:migrate
 npm run deploy                 # prints https://podkit-riffology.<account>.workers.dev
 ```
 
-Open `https://podkit-riffology.<account>.workers.dev/admin/setup` and create the admin account. **Use the
-same email address as your account on the old instance.** The import then merges the old account into this
-one, so your existing MCP tokens keep working and belong to you.
+Open `https://podkit-riffology.<account>.workers.dev/admin/setup` and create the admin account. The form
+asks for the deployment secret key: paste the `SECRET_KEY` you just generated. Only someone who deployed the
+Worker knows it, so nobody else can claim the new instance first. **Use the same email address as your
+account on the old instance.** The import then merges the old account into this one, so your existing MCP
+tokens keep working and belong to you. Passwords need at least 10 characters.
 
 Then go to **MCP server** (`/admin/mcp`), create an API token that is **not** read-only, and keep it in
 your shell:

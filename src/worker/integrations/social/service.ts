@@ -14,6 +14,7 @@ import { getSetting, openSecret, setSetting } from '../../lib/settings';
 import { getPodcast, isPublished, mapEpisode, publicOrigin, type Episode, type Podcast } from '../../lib/podcast';
 import { nowIso, parseUtc, toIso, zonedParts, zonedToUtc } from '../../lib/time';
 import { logEvent } from '../../lib/events';
+import { isMediaKey } from '../../lib/media-keys';
 import { OmnipostApiError, OmnipostClient, OmnipostTransportError, type OmnipostAccount } from './omnipost';
 import {
   OMNIPOST_PLATFORMS,
@@ -249,7 +250,7 @@ const MAX_ARTWORK_BYTES = 50 * 1024 * 1024;
 /** Episode artwork (falling back to the show's), resized to at most 1600px JPEG when possible. */
 export async function prepareArtwork(env: Env, episode: Episode, podcast: Podcast): Promise<{ bytes: Uint8Array; mime: string } | null> {
   const key = episode.artwork_key || podcast.artwork_key;
-  if (!key) return null;
+  if (!key || !isMediaKey(key)) return null;
   const obj = await env.MEDIA.get(key);
   if (!obj) return null;
   const original = new Uint8Array(await obj.arrayBuffer());

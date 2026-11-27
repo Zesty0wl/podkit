@@ -73,7 +73,7 @@ export const uploadsApi = new Hono<AppEnv>()
       }
       if (size > MAX_AUDIO) badRequest('Audio files are limited to 2 GB');
       contentType = audioMimeFor(filename, contentType);
-      key = await freshKey(c.env.MEDIA, 'audio/', ep!.slug, audioExtFor(contentType));
+      key = freshKey('audio/', ep!.slug, audioExtFor(contentType));
       episodeId = ep!.id;
     } else if (body.purpose === 'backup') {
       if (!roleAtLeast(c.var.user!.role, 'admin')) forbidden('Requires admin role');

@@ -4,13 +4,13 @@
  */
 import { Hono } from 'hono';
 import type { AppEnv } from '../types';
-import { requireRole, revokeUserSessions, type Role } from '../lib/auth';
+import { requireRole, requireSession, revokeUserSessions, type Role } from '../lib/auth';
 import { hashPassword, randomToken, sha256Hex } from '../lib/crypto';
 import { all, first, run } from '../lib/db';
 import { logEvent } from '../lib/events';
 import { badRequest, conflict, jsonBody, notFound } from '../lib/http';
 import { nowIso, toIso } from '../lib/time';
-import { checkEmail, checkPassword } from './auth';
+import { checkEmail, checkPassword, checkUsername } from './auth';
 import { cleanLine } from './core/text';
 
 const ROLES: Role[] = ['admin', 'editor', 'report'];
@@ -87,13 +87,11 @@ function role(v: unknown): Role {
 }
 
 function username(v: unknown): string {
-  const u = cleanLine(v, 60);
-  if (u.length < 3) badRequest('Display name must be at least 3 characters');
-  return u;
+  return checkUsername(cleanLine(v, 60));
 }
 
 export const usersApi = new Hono<AppEnv>()
-  .use('*', requireRole('admin'))
+  .use('*', requireRole('admin'), requireSession('Manage users'))
 
   .get('/', async (c) => {
     const now = nowIso();
@@ -108,7 +106,14 @@ export const usersApi = new Hono<AppEnv>()
     const email = checkEmail(body.email);
     const r = role(body.role ?? 'report');
     const password = body.password ? checkPassword(body.password) : null;
-    const clash = await first<{ id: number }>(c.env.DB, 'SELECT id FROM users WHERE username = ? COLLATE NOCASE OR email = ?', name, email);
+    const clash = await first<{ id: number }>(
+      c.env.DB,
+      'SELECT id FROM users WHERE username = ? COLLATE NOCASE OR email = ? OR email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE',
+      name,
+      email,
+      name,
+      email,
+    );
     if (clash) conflict('A user with that name or email already exists');
     const row = await first<{ id: number }>(
       c.env.DB,
@@ -145,8 +150,10 @@ export const usersApi = new Hono<AppEnv>()
     }
     const clash = await first<{ id: number }>(
       c.env.DB,
-      'SELECT id FROM users WHERE id != ? AND (username = ? COLLATE NOCASE OR email = ?)',
+      'SELECT id FROM users WHERE id != ? AND (username = ? COLLATE NOCASE OR email = ? OR email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE)',
       id,
+      next.username,
+      next.email,
       next.username,
       next.email,
     );

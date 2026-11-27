@@ -10,6 +10,7 @@ import { ArrowLeft } from '@phosphor-icons/react';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
 import { Link } from '../../lib/router';
+import { useConfirm } from '../../components/ConfirmDialog';
 import { errorMessage, formatDateTime } from './common';
 
 interface PromptRow {
@@ -27,6 +28,7 @@ function PromptEditor({ prompt, onSaved }: { prompt: PromptRow; onSaved: () => v
   const [text, setText] = useState(prompt.text);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<{ kind: 'ok' | 'error'; msg: string } | null>(null);
+  const [confirmEl, confirm] = useConfirm();
   useEffect(() => setText(prompt.text), [prompt.text]);
   const dirty = text !== prompt.text;
 
@@ -45,7 +47,8 @@ function PromptEditor({ prompt, onSaved }: { prompt: PromptRow; onSaved: () => v
   };
 
   const reset = async () => {
-    if (!confirm('Reset this prompt to the built-in default? Your version will be lost.')) return;
+    const ok = await confirm({ title: 'Reset this prompt to the built-in default?', description: 'Your version will be lost.', confirmLabel: 'Reset', destructive: true });
+    if (!ok) return;
     setSaving(true);
     setStatus(null);
     try {
@@ -62,6 +65,7 @@ function PromptEditor({ prompt, onSaved }: { prompt: PromptRow; onSaved: () => v
 
   return (
     <LayerCard>
+      {confirmEl}
       <LayerCard.Secondary className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium">{prompt.label}</span>
         <span className="flex items-center gap-2">

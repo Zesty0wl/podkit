@@ -133,7 +133,8 @@ describe('glossary and AssemblyAI request', () => {
   it('names transcripts after the audio file and signs webhooks', async () => {
     expect(transcriptKeyFor({ audio_key: 'riff-97-sepultura-chaos-ad.mp3', slug: 's', transcript_key: null })).toBe('riff-97-sepultura-chaos-ad.vtt');
     expect(transcriptKeyFor({ audio_key: 'episodes/2026/ep1.m4a', slug: 's', transcript_key: null })).toBe('episodes/2026/ep1.vtt');
-    expect(transcriptKeyFor({ audio_key: null, slug: 'my-slug', transcript_key: null })).toBe('my-slug.vtt');
+    // No audio to sit next to: a new key with an unguessable suffix.
+    expect(transcriptKeyFor({ audio_key: null, slug: 'my-slug', transcript_key: null })).toMatch(/^transcripts\/my-slug-[a-z2-9]{10}\.vtt$/);
     expect(transcriptKeyFor({ audio_key: 'a.mp3', slug: 's', transcript_key: 'kept.vtt' })).toBe('kept.vtt');
     const url = await webhookUrl(env.SECRET_KEY, 'https://riffology.co', 'job-1');
     expect(url).toBe(`https://riffology.co/api/transcripts/webhook/job-1?sig=${await webhookSignature(env.SECRET_KEY, 'job-1')}`);

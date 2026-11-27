@@ -11,6 +11,8 @@ import { SensitiveInput } from '@cloudflare/kumo/components/sensitive-input';
 import { Brain, CheckCircle, Microphone, Plus, Trash, XCircle } from '@phosphor-icons/react';
 import { api } from '../../lib/api';
 import { useApi, useJob } from '../../lib/hooks';
+import { useSession } from '../../lib/session';
+import { useConfirm } from '../../components/ConfirmDialog';
 import { errorMessage, JobProgress } from './common';
 
 type ProviderId = 'anthropic' | 'openai';
@@ -107,6 +109,7 @@ function GlossaryEditor() {
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [applyJob, setApplyJob] = useState<string | null>(null);
   const job = useJob(applyJob);
+  const [confirmEl, confirm] = useConfirm();
 
   useEffect(() => {
     if (data) {
@@ -133,7 +136,8 @@ function GlossaryEditor() {
   };
 
   const apply = async () => {
-    if (!confirm('Apply the corrections to every stored transcript? Files are changed in place.')) return;
+    const ok = await confirm({ title: 'Apply the corrections to every stored transcript?', description: 'Files are changed in place.', confirmLabel: 'Apply' });
+    if (!ok) return;
     try {
       const r = await api.post<{ job_id: string }>('/api/transcripts/glossary/apply');
       setApplyJob(r.job_id);
@@ -146,6 +150,7 @@ function GlossaryEditor() {
 
   return (
     <div className="flex flex-col gap-4">
+      {confirmEl}
       {error && <Banner variant="error" title="Couldn't load the glossary" description={error.message} />}
       <div>
         <h3 className="font-medium">Corrections</h3>
@@ -202,6 +207,8 @@ export default function AiSettings() {
   const [keys, setKeys] = useState<Record<KeyField, string>>({ anthropic_api_key: '', openai_api_key: '', assemblyai_api_key: '' });
   const [saving, setSaving] = useState<'ai' | 'transcription' | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; msg: string; section: 'ai' | 'transcription' } | null>(null);
+  const [confirmEl, confirm] = useConfirm();
+  const { refresh } = useSession();
   const models = useApi<{ models: { id: string; name: string }[]; source: string; error?: string; default_model: string }>(`/api/zen/models?provider=${provider}`);
 
   useEffect(() => {
@@ -225,6 +232,7 @@ export default function AiSettings() {
       });
       setStatus({ ok: true, msg: 'Saved', section });
       void models.reload();
+      void refresh(); // "Write with AI" appears or disappears with the provider key
     } catch (e) {
       setStatus({ ok: false, msg: errorMessage(e), section });
     } finally {
@@ -248,8 +256,8 @@ export default function AiSettings() {
     if (keys.assemblyai_api_key.trim()) patch.assemblyai_api_key = keys.assemblyai_api_key.trim();
     void save('transcription', patch);
   };
-  const clearKey = (field: KeyField) => {
-    if (!confirm(`Remove the saved ${KEY_INFO[field].label}?`)) return;
+  const clearKey = async (field: KeyField) => {
+    if (!(await confirm({ title: `Remove the saved ${KEY_INFO[field].label}?`, confirmLabel: 'Remove', destructive: true }))) return;
     void save(field === 'assemblyai_api_key' ? 'transcription' : 'ai', { [field]: null });
   };
 
@@ -262,6 +270,7 @@ export default function AiSettings() {
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 p-4 sm:p-6">
+      {confirmEl}
       <header>
         <h1 className="text-2xl font-semibold text-kumo-strong">AI & transcription</h1>
         <p className="mt-1 text-sm text-kumo-subtle">

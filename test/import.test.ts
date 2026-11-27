@@ -8,7 +8,7 @@ import { exports } from 'cloudflare:workers';
 import { sha256Hex, decryptString } from '../src/worker/lib/crypto';
 import { getSetting } from '../src/worker/lib/settings';
 import { legacyThemeConfig } from '../src/shared/theme';
-import { mapLegacySettings } from '../src/worker/api/import/settings-map';
+import { LEGACY_QWA_SCRIPT_URL, mapLegacySettings } from '../src/worker/api/import/settings-map';
 import { speakersFromLegacy } from '../src/worker/api/import/records';
 import { LEGACY_RIFFOLOGY_GLOSSARY } from '../src/worker/integrations/assemblyai/glossary';
 import { compareFeeds, parseFeed } from '../tools/migrate/lib/feed';
@@ -426,6 +426,15 @@ describe('helpers', () => {
     expect(m.docs.social_settings).toEqual({ omnipost: { api_url: 'https://o', api_token_enc: { $enc: 'sealed:omni' } } });
     expect(m.docs.vault).toEqual({ api_key_enc: { $enc: 'sealed:vk' } });
     expect(m.sealed.sort()).toEqual(['ai_settings.openai_api_key', 'podcastindex.api_secret', 'social_settings.omnipost.api_token_enc', 'vault.api_key_enc']);
+    expect(m.docs).not.toHaveProperty('analytics_qwa_script_url');
+  });
+
+  it('keeps an imported show on its old QWA script when it never set one', async () => {
+    const seal = async (s: string) => ({ $enc: s });
+    const old = await mapLegacySettings({ settings: { analytics_qwa_enabled: true, analytics_qwa_site: 'riffology.co' } }, seal);
+    expect(old.docs.analytics_qwa_script_url).toBe(LEGACY_QWA_SCRIPT_URL);
+    const own = await mapLegacySettings({ settings: { analytics_qwa_enabled: true, analytics_qwa_script_url: 'https://qwa.example.com/t.js' } }, seal);
+    expect(own.docs.analytics_qwa_script_url).toBe('https://qwa.example.com/t.js');
   });
 
   const feed = (items: string, image = 'https://s.example/cdn/podcast/cover.jpg?v=1') => `<?xml version="1.0"?>

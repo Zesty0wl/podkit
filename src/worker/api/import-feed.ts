@@ -16,13 +16,16 @@ import { nowIso, parseUtc, toIso } from '../lib/time';
 import { normaliseCategories, type ShowCategory } from '../../shared/podcast-categories';
 import { correctDescriptionMeta, insertEpisode, writeEpisode } from './core/episodes';
 import { storeArtwork } from './core/images';
-import { fetchRemote } from './core/r2-stream';
+import { fetchRemote, readCapped } from './core/r2-stream';
 import { downloadAudio } from './core/remote-audio';
-import { cleanLine, intOrNull, isHttpUrl, sanitizeText, shortId } from './core/text';
+import { cleanLine, intOrNull, isHttpUrl, sanitizeText } from './core/text';
+import { mediaSuffix } from '../lib/media-keys';
 import { storeTranscript, toVtt } from './core/transcripts';
 import { child, childText, children, parseXml, type XmlNode } from './core/xml-parse';
 
-const MAX_FEED_BYTES = 30 * 1024 * 1024;
+const MAX_FEED_BYTES = 20 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_TRANSCRIPT_BYTES = 20 * 1024 * 1024;
 
 const NS: Record<string, string> = {
   'http://www.itunes.com/dtds/podcast-1.0.dtd': 'itunes',
@@ -203,11 +206,7 @@ export async function podcastGuidFor(feedUrl: string): Promise<string> {
 
 async function readFeed(url: string): Promise<string> {
   const res = await fetchRemote(url, 'application/rss+xml, application/xml;q=0.9, */*;q=0.5');
-  const len = Number(res.headers.get('Content-Length') ?? 0);
-  if (len > MAX_FEED_BYTES) throw new Error('The feed is too large to import');
-  const text = await res.text();
-  if (text.length > MAX_FEED_BYTES) throw new Error('The feed is too large to import');
-  return text;
+  return new TextDecoder().decode(await readCapped(res, MAX_FEED_BYTES, 'feed'));
 }
 
 interface ImportMeta {
@@ -292,8 +291,8 @@ export const importFeedJob: JobHandler = async (ctx) => {
       await ctx.progress(0.06, 'Copying the show artwork');
       try {
         const res = await fetchRemote(plan.artwork_url!, 'image/*');
-        const bytes = new Uint8Array(await res.arrayBuffer());
-        const art = await storeArtwork(env, bytes, `artwork/podcast-${shortId()}`, { strict: false });
+        const bytes = await readCapped(res, MAX_IMAGE_BYTES, 'show artwork');
+        const art = await storeArtwork(env, bytes, `artwork/podcast-${mediaSuffix()}`, { strict: false });
         await run(env.DB, 'UPDATE podcast SET artwork_key = ?, updated_at = ? WHERE id = 1', art.key, nowIso());
         await patchSetting(env.DB, 'feed', { artwork_version: Math.floor(Date.now() / 1000) });
       } catch (err) {
@@ -317,7 +316,8 @@ export const importFeedJob: JobHandler = async (ctx) => {
       const cols: Record<string, unknown> = {};
       const meta: Record<string, unknown> = { ...ep.meta };
       try {
-        const audio = await downloadAudio(env, imp.audio_url, ep.slug, 'import');
+        // The job id's random prefix keeps retries on one key and the URL unguessable until publication.
+        const audio = await downloadAudio(env, imp.audio_url, ep.slug, ctx.jobId.slice(0, 8));
         cols.audio_key = audio.key;
         cols.audio_size = audio.size;
         cols.audio_mime_type = audio.mime;
@@ -332,7 +332,7 @@ export const importFeedJob: JobHandler = async (ctx) => {
       if (imp.artwork_url) {
         try {
           const res = await fetchRemote(imp.artwork_url, 'image/*');
-          const art = await storeArtwork(env, new Uint8Array(await res.arrayBuffer()), `artwork/${ep.slug}-${shortId()}`, { strict: false });
+          const art = await storeArtwork(env, await readCapped(res, MAX_IMAGE_BYTES, 'artwork'), `artwork/${ep.slug}-${mediaSuffix()}`, { strict: false });
           cols.artwork_key = art.key;
           meta.artwork_version = Math.floor(Date.now() / 1000);
         } catch (err) {
@@ -342,8 +342,8 @@ export const importFeedJob: JobHandler = async (ctx) => {
       if (imp.transcript_url) {
         try {
           const res = await fetchRemote(imp.transcript_url, 'text/vtt, application/x-subrip, */*');
-          const vtt = toVtt(await res.text(), new URL(imp.transcript_url).pathname);
-          const key = `transcripts/${ep.slug}-${shortId()}.vtt`;
+          const vtt = toVtt(new TextDecoder().decode(await readCapped(res, MAX_TRANSCRIPT_BYTES, 'transcript')), new URL(imp.transcript_url).pathname);
+          const key = `transcripts/${ep.slug}-${mediaSuffix()}.vtt`;
           await storeTranscript(env.MEDIA, key, vtt);
           cols.transcript_key = key;
         } catch (err) {

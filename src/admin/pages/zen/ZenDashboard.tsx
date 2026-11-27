@@ -15,6 +15,8 @@ import { api } from '../../lib/api';
 import { useApi, useJob } from '../../lib/hooks';
 import { Link, navigate } from '../../lib/router';
 import { can, useSession } from '../../lib/session';
+import { useConfirm } from '../../components/ConfirmDialog';
+import { notify } from '../../components/toast';
 import { errorMessage, formatDateTime, formatTokens, JobProgress, RESPONSE_TYPES, responseLabel } from './common';
 
 export interface ZenResponseSummary {
@@ -105,6 +107,7 @@ export default function ZenDashboard() {
   const [focus, setFocus] = useState('');
   const [baseReport, setBaseReport] = useState<string>('');
   const [filter, setFilter] = useState('all');
+  const [confirmEl, confirm] = useConfirm();
 
   // Pick up an analysis that was already running when the page loaded.
   useEffect(() => {
@@ -137,12 +140,12 @@ export default function ZenDashboard() {
   };
 
   const remove = async (id: number) => {
-    if (!confirm('Delete this report? This cannot be undone.')) return;
+    if (!(await confirm({ title: 'Delete this report?', description: 'This cannot be undone.', confirmLabel: 'Delete', destructive: true }))) return;
     try {
       await api.del(`/api/zen/responses/${id}`);
       await reload();
     } catch (e) {
-      alert(errorMessage(e));
+      notify.error(errorMessage(e), 'Couldn’t delete the report');
     }
   };
 
@@ -152,6 +155,7 @@ export default function ZenDashboard() {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6 p-4 sm:p-6">
+      {confirmEl}
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-semibold text-kumo-strong">

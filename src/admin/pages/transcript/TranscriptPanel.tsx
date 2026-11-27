@@ -10,6 +10,7 @@ import { Select } from '@cloudflare/kumo/components/select';
 import { ArrowsLeftRight, DownloadSimple, MagnifyingGlass, Microphone, Plus, Trash, UploadSimple, Warning, X } from '@phosphor-icons/react';
 import { api } from '../../lib/api';
 import { useApi, useJob } from '../../lib/hooks';
+import { useConfirm } from '../../components/ConfirmDialog';
 import { errorMessage, formatDateTime, JobProgress } from '../zen/common';
 
 export interface TranscriptPanelProps {
@@ -131,6 +132,7 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
   const [swap, setSwap] = useState<{ from: string; to: string }>({ from: 'A', to: 'B' });
   const [retranscribe, setRetranscribe] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [confirmEl, confirm] = useConfirm();
 
   const activeJob = data && (data.status === 'queued' || data.status === 'processing') && data.job && (data.job.status === 'queued' || data.job.status === 'running') ? data.job.id : null;
   const job = useJob(activeJob, 4000);
@@ -178,8 +180,9 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
   const cancel = () => act('cancel', () => api.post(`/api/transcripts/${episodeId}/cancel`), 'Transcription cancelled');
   const saveNames = () => act('names', () => api.put(`/api/transcripts/${episodeId}/speakers`, { mapping }), 'Speaker names saved');
   const doSwap = () => act('swap', async () => setMsg({ ok: true, text: (await api.post<{ message: string }>(`/api/transcripts/${episodeId}/swap`, swap)).message }));
-  const remove = () => {
-    if (!confirm('Delete this transcript? Podcast apps will stop showing it.')) return;
+  const remove = async () => {
+    const ok = await confirm({ title: 'Delete this transcript?', description: 'Podcast apps will stop showing it.', confirmLabel: 'Delete', destructive: true });
+    if (!ok) return;
     void act('delete', () => api.del(`/api/transcripts/${episodeId}/vtt`), 'Transcript deleted');
   };
   const upload = (file: File) => {
@@ -194,6 +197,7 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
 
   return (
     <LayerCard>
+      {confirmEl}
       <LayerCard.Secondary className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-2 font-medium">
           <Microphone size={18} /> Transcript

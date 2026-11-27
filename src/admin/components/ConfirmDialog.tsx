@@ -65,3 +65,61 @@ export function useConfirm(): [ReactNode, (o: ConfirmOptions) => Promise<boolean
   );
   return [element, ask];
 }
+
+export interface PromptOptions {
+  title: string;
+  label: string;
+  description?: ReactNode;
+  defaultValue?: string;
+  placeholder?: string;
+  type?: 'text' | 'url';
+  confirmLabel?: string;
+}
+
+/** A one-field dialog in place of window.prompt(): `await ask({...})` resolves the text, or null when cancelled. */
+export function usePrompt(): [ReactNode, (o: PromptOptions) => Promise<string | null>] {
+  const [opts, setOpts] = useState<PromptOptions | null>(null);
+  const [value, setValue] = useState('');
+  const resolver = useRef<((v: string | null) => void) | null>(null);
+
+  const ask = useCallback((o: PromptOptions) => {
+    setValue(o.defaultValue ?? '');
+    setOpts(o);
+    return new Promise<string | null>((resolve) => {
+      resolver.current = resolve;
+    });
+  }, []);
+
+  const close = (v: string | null) => {
+    resolver.current?.(v);
+    resolver.current = null;
+    setOpts(null);
+  };
+
+  const element = (
+    <Dialog.Root open={!!opts} onOpenChange={(o: boolean) => !o && close(null)}>
+      <Dialog size="base" className="p-6">
+        <Dialog.Title className="text-lg font-semibold">{opts?.title}</Dialog.Title>
+        {opts?.description && <Dialog.Description className="mt-2 text-sm text-kumo-subtle">{opts.description}</Dialog.Description>}
+        <form
+          className="mt-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (value.trim()) close(value.trim());
+          }}
+        >
+          <Input label={opts?.label ?? ''} type={opts?.type ?? 'text'} value={value} placeholder={opts?.placeholder} autoFocus onChange={(e) => setValue(e.target.value)} />
+          <div className="mt-6 flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => close(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={!value.trim()}>
+              {opts?.confirmLabel ?? 'OK'}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    </Dialog.Root>
+  );
+  return [element, ask];
+}

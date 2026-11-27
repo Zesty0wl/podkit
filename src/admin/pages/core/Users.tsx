@@ -9,6 +9,7 @@ import { Table } from '@cloudflare/kumo/components/table';
 import { DotsThree, Key, PencilSimple, Plus, SignOut, Trash, UserMinus, UserPlus, X } from '@phosphor-icons/react';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
+import { Link } from '../../lib/router';
 import type { Role } from '../../lib/session';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { formatDateTime, relativeTime } from '../../components/format';
@@ -73,6 +74,13 @@ function LinkDialog({ link, name, onClose }: { link: LinkInfo | null; name: stri
         <Dialog.Description className="mb-4 text-sm text-kumo-subtle">
           PodKit doesn't send email. Copy this link and send it to {name} yourself. It works once and expires {link ? formatDateTime(link.expires_at) : ''}. It
           won't be shown again.
+          {link?.purpose === 'reset' && (
+            <>
+              {' '}
+              Setting a new password signs {name} out everywhere, but their API tokens keep working: revoke them on the <Link href="/admin/mcp">MCP page</Link> if
+              they might be compromised.
+            </>
+          )}
         </Dialog.Description>
         {link && <ClipboardText text={link.url} />}
         <div className="mt-6 flex justify-end">
@@ -136,7 +144,12 @@ function UserDialog({ user, open, onClose, onSaved }: { user: UserRow | null; op
               autoComplete="new-password"
               value={f.password}
               onChange={(e) => setF({ ...f, password: e.target.value })}
-              description="Leave empty to keep the current one. A reset link is usually better."
+              description={
+                <>
+                  Leave empty to keep the current one. A reset link is usually better. A new password signs them out everywhere; their API tokens keep working
+                  until you revoke them on the <Link href="/admin/mcp">MCP page</Link>.
+                </>
+              }
             />
           ) : (
             <>
@@ -145,7 +158,7 @@ function UserDialog({ user, open, onClose, onSaved }: { user: UserRow | null; op
                 Set a password now instead of sending an invite link
               </label>
               {withPassword && (
-                <Input label="Password" type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} description="At least 8 characters." />
+                <Input label="Password" type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} description="At least 10 characters." />
               )}
             </>
           )}

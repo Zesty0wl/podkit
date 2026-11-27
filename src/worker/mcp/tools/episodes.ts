@@ -29,7 +29,7 @@ import {
 } from '../../api/core/episodes';
 import { ArtworkError, storeArtwork } from '../../api/core/images';
 import { storeTranscript, toVtt, TranscriptError } from '../../api/core/transcripts';
-import { shortId } from '../../api/core/text';
+import { mediaSuffix } from '../../lib/media-keys';
 import {
   audioImportStatus,
   downloadsByEpisode,
@@ -178,7 +178,7 @@ async function importArtwork(ctx: ToolContext, url: string, slug: string): Promi
   }
   if (!res.ok) throw new ToolError(`Could not download artwork: HTTP ${res.status}`);
   const bytes = await readLimited(res, MAX_ARTWORK_BYTES, 'Artwork');
-  const stored = await guard(() => storeArtwork(ctx.env, bytes, `artwork/${slug}-${shortId()}`, { strict: true }));
+  const stored = await guard(() => storeArtwork(ctx.env, bytes, `artwork/${slug}-${mediaSuffix()}`, { strict: true }));
   return { key: stored.key, warnings: stored.warnings };
 }
 
@@ -186,7 +186,7 @@ async function importTranscript(ctx: ToolContext, text: unknown, slug: string): 
   const raw = String(text ?? '').replace(/^﻿/, '');
   if (!raw.trimStart().startsWith('WEBVTT')) throw new ToolError('transcript_vtt must be WebVTT text starting with "WEBVTT"');
   const vtt = await guard(() => toVtt(raw));
-  const key = await freshKey(ctx.env.MEDIA, 'transcripts/', slug, 'vtt');
+  const key = freshKey('transcripts/', slug, 'vtt');
   await storeTranscript(ctx.env.MEDIA, key, vtt);
   return key;
 }
@@ -294,9 +294,10 @@ export const episodeReadTools: ToolDef[] = [
     name: 'list_episodes',
     description:
       'List episodes, newest first (unscheduled drafts at the top), with status, publish date and all-time download ' +
-      'totals (YouTube views included).',
+      'totals (YouTube views included). Status is what listeners see: a scheduled episode whose publish time has ' +
+      'passed is reported (and filtered) as published, and is_live is true.',
     properties: {
-      status: { type: 'string', enum: [...EPISODE_STATUSES] },
+      status: { type: 'string', enum: [...EPISODE_STATUSES], description: 'published includes scheduled episodes that are now due' },
       search: { type: 'string', description: 'Case-insensitive match on title' },
       limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Default 50' },
       offset: { type: 'integer', minimum: 0 },
@@ -304,7 +305,13 @@ export const episodeReadTools: ToolDef[] = [
     handler: async (args, ctx) => {
       const where: string[] = [];
       const params: SqlValue[] = [];
-      if (args.status) {
+      if (args.status === 'published') {
+        where.push(`(status = 'published' OR (status = 'scheduled' AND published_at <= ?))`);
+        params.push(nowIso());
+      } else if (args.status === 'scheduled') {
+        where.push(`(status = 'scheduled' AND (published_at IS NULL OR published_at > ?))`);
+        params.push(nowIso());
+      } else if (args.status) {
         where.push('status = ?');
         params.push(String(args.status));
       }
@@ -336,7 +343,7 @@ export const episodeReadTools: ToolDef[] = [
     name: 'get_episode',
     description:
       'Full details of one episode: metadata, show notes, guests, media files, audio download progress (audio_import) ' +
-      'and optionally the transcript text.',
+      'and optionally the transcript text. A scheduled episode whose publish time has passed has status published.',
     properties: {
       episode: EPISODE_REF,
       include_transcript: { type: 'boolean', description: 'Include transcript text (can be long)' },

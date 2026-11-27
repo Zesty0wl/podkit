@@ -287,6 +287,24 @@ describe('MCP tools', () => {
     expect(st.launch_curve[0]).toMatchObject({ day: 1, date: '2026-10-30' });
   });
 
+  it('reports a due scheduled episode as published', async () => {
+    await run(env.DB, `INSERT INTO episodes (id, title, slug, guid, status, published_at) VALUES
+      (90, 'Due Episode', 'due-episode', 'guid-90', 'scheduled', '2026-11-01T07:00:00Z'),
+      (91, 'Future Episode', 'future-episode', 'guid-91', 'scheduled', '2099-01-01T07:00:00Z')`);
+    try {
+      const due = (await legacyCall(tokens.report, 'get_episode', { episode: 90 })).result!.structuredContent;
+      expect(due).toMatchObject({ status: 'published', is_live: true });
+      const later = (await legacyCall(tokens.report, 'get_episode', { episode: 91 })).result!.structuredContent;
+      expect(later).toMatchObject({ status: 'scheduled', is_live: false });
+      const published = (await legacyCall(tokens.report, 'list_episodes', { status: 'published' })).result!.structuredContent;
+      expect(published.episodes.map((e: any) => e.id)).toContain(90);
+      const scheduled = (await legacyCall(tokens.report, 'list_episodes', { status: 'scheduled' })).result!.structuredContent;
+      expect(scheduled.episodes.map((e: any) => e.id)).toEqual([91]);
+    } finally {
+      await run(env.DB, 'DELETE FROM episodes WHERE id IN (90, 91)');
+    }
+  });
+
   it('masks listener IPs in the download log for admins', async () => {
     const log = (await legacyCall(tokens.adminRo, 'get_download_log', { lines: 5 })).result!.structuredContent;
     expect(log.ips_masked).toBe(true);

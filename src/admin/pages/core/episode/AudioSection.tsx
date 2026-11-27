@@ -12,6 +12,11 @@ import { JobProgress } from '../../../components/JobProgress';
 import { notify } from '../../../components/toast';
 import type { AdminEpisode, EpisodeResponse } from './types';
 
+/** The team's own plays aren't downloads: /media doesn't count requests with ?preview=1. */
+function previewUrl(url: string): string {
+  return `${url}${url.includes('?') ? '&' : '?'}preview=1`;
+}
+
 function eta(p: UploadProgress): string {
   if (!p.rate) return '';
   const s = Math.max(0, (p.total - p.loaded) / p.rate);
@@ -102,7 +107,8 @@ export function AudioSection({
     <div className="space-y-5">
       {episode.audio_url ? (
         <div className="space-y-2 rounded-lg border border-kumo-line p-4">
-          <audio controls preload="none" src={episode.audio_url} className="w-full" />
+          {/* ?preview=1: the team listening here isn't counted as a download. */}
+          <audio controls preload="none" src={previewUrl(episode.audio_url)} className="w-full" />
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-kumo-subtle">
             <span className="truncate">{episode.audio_key?.split('/').pop()}</span>
             <span>{formatBytes(episode.audio_size)}</span>

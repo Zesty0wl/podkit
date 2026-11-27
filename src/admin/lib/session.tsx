@@ -18,10 +18,12 @@ export interface SessionInfo {
   /** True when no admin exists yet (first run). */
   needs_setup: boolean;
   version: string;
+  /** Optional integrations that are set up (null when signed out). */
+  features: { ai: boolean; vault: boolean } | null;
 }
 
 export const SessionContext = createContext<{ session: SessionInfo; refresh: () => Promise<void> }>({
-  session: { user: null, podcast: null, needs_setup: false, version: '' },
+  session: { user: null, podcast: null, needs_setup: false, version: '', features: null },
   refresh: async () => {},
 });
 

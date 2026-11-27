@@ -6,6 +6,8 @@
  *
  *  1. Tiny range probes (2 bytes or fewer) are not recorded at all, except bytes=0-1.
  *     HEAD requests, 304s and failed requests are not recorded either (nothing was downloaded).
+ *     Nor are the admin console's own players (`?preview=1`) or requests for an episode that
+ *     isn't live (draft, archived, or scheduled and not yet due).
  *  2. Excluded IPs (settings `excluded_download_ips`)        -> filtered, not counted.
  *  3. Bots: no user agent, blocked networks, agents the platform classifier filters out,
  *     OPAWG bot patterns and keyword rules                     -> bot, not counted.
@@ -20,6 +22,7 @@
  * (idx_downloads_dedupe), so it is atomic without a transaction.
  */
 import { zonedParts, toIso } from '../lib/time';
+import { isPublished, type Episode } from '../lib/podcast';
 import { classifyUserAgent, excludedIpMatcher, skipReason } from './classify';
 import { countryName } from './countries';
 import { loggedRange } from '../media/range';
@@ -35,6 +38,8 @@ export interface MediaHit {
   size: number;
   cf?: Partial<IncomingRequestCfProperties> | null;
   now?: Date;
+  /** The admin console playing the file (`?preview=1`): never recorded. */
+  preview?: boolean;
 }
 
 export type DownloadCategory = 'listen' | 'duplicate' | 'bot' | 'metadata' | 'filtered';
@@ -48,7 +53,7 @@ export interface RecordResult {
 interface LookupContext {
   timezone: string;
   excluded: (ip: string) => boolean;
-  episode: { id: number; guid: string; slug: string } | null;
+  episode: { id: number; guid: string; slug: string; status: Episode['status']; published_at: string | null } | null;
 }
 
 const CACHE_TTL_MS = 60_000;
@@ -82,14 +87,22 @@ async function lookupContext(db: D1Database, key: string): Promise<LookupContext
     .prepare(
       `SELECT (SELECT timezone FROM podcast WHERE id = 1) AS tz,
               (SELECT value FROM settings WHERE key = 'excluded_download_ips') AS excluded,
-              e.id, e.guid, e.slug
+              e.id, e.guid, e.slug, e.status, e.published_at
          FROM (SELECT 1) AS one
-         LEFT JOIN (SELECT id, guid, slug, audio_key FROM episodes
+         LEFT JOIN (SELECT id, guid, slug, audio_key, status, published_at FROM episodes
                      WHERE audio_key = ?1 OR slug = ?2
                      ORDER BY (audio_key = ?1) DESC, id DESC LIMIT 1) AS e ON 1 = 1`,
     )
     .bind(key, slugGuess)
-    .first<{ tz: string | null; excluded: string | null; id: number | null; guid: string | null; slug: string | null }>();
+    .first<{
+      tz: string | null;
+      excluded: string | null;
+      id: number | null;
+      guid: string | null;
+      slug: string | null;
+      status: Episode['status'] | null;
+      published_at: string | null;
+    }>();
 
   let excludedRaw: unknown = null;
   try {
@@ -100,7 +113,9 @@ async function lookupContext(db: D1Database, key: string): Promise<LookupContext
   const value: LookupContext = {
     timezone: row?.tz || 'Europe/London',
     excluded: excludedIpMatcher(excludedRaw),
-    episode: row?.id ? { id: row.id, guid: row.guid ?? '', slug: row.slug ?? '' } : null,
+    episode: row?.id
+      ? { id: row.id, guid: row.guid ?? '', slug: row.slug ?? '', status: row.status ?? 'draft', published_at: row.published_at ?? null }
+      : null,
   };
   if (contextCache.size >= CACHE_MAX) contextCache.delete(contextCache.keys().next().value!);
   contextCache.set(key, { expires: now + CACHE_TTL_MS, value });
@@ -132,11 +147,14 @@ const INSERT_SQL = `INSERT INTO downloads (
  */
 export async function recordDownload(db: D1Database, hit: MediaHit): Promise<RecordResult> {
   try {
+    if (hit.preview) return { recorded: false };
     const range = loggedRange(hit.rangeHeader, hit.size);
     if (!range) return { recorded: false };
 
     const ctx = await lookupContext(db, hit.key);
     const now = hit.now ?? new Date();
+    // Unreleased episodes have no listeners yet: the only people with the URL are the team.
+    if (ctx.episode && !isPublished(ctx.episode, toIso(now))) return { recorded: false };
     const local = zonedParts(now, ctx.timezone);
     const ua = hit.userAgent || '';
     const { platform, deviceType, deviceName } = classifyUserAgent(ua);

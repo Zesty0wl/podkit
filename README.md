@@ -57,16 +57,18 @@ npx wrangler login
 npx wrangler d1 create podkit-myshow          # put the printed database_id in your config
 npx wrangler r2 bucket create podkit-myshow-media
 
-openssl rand -hex 32                          # save this somewhere safe
+openssl rand -hex 32                          # save this somewhere safe: you need it once more below
 npm run secret:put                            # paste it; it encrypts stored API keys and signs sessions
 
 npm run db:migrate
 npm run deploy
 ```
 
-Open `https://<worker>.<account>.workers.dev/admin`. The first visit creates the admin account,
-then lets you start a new show or **import an existing one from its RSS feed** (any host: Buzzsprout,
-Libsyn, Podbean and so on). The import keeps your episodes' GUIDs and publish dates.
+Open `https://<worker>.<account>.workers.dev/admin`. The first visit creates the admin account. It
+asks for the `SECRET_KEY` you just set, which proves you deployed this Worker, so nobody who finds
+the address first can claim it. Then you can start a new show or **import an existing one from its
+RSS feed** (any host: Buzzsprout, Libsyn, Podbean and so on). The import keeps your episodes' GUIDs
+and publish dates.
 
 Then:
 
@@ -98,6 +100,7 @@ runbook:
 | YouTube views | *YouTube* | A Google Cloud OAuth client with the YouTube Data and Analytics APIs enabled. Use the redirect URI shown on the page. |
 | Podcast Index | *Podcast Index* | A free API key from podcastindex.org |
 | MCP server | *MCP server* | Nothing; create a token there |
+| Riffology Vault album art | `/admin/vault` (listed in the sidebar once a key is saved) | A Vault API key |
 
 API keys are encrypted at rest with your `SECRET_KEY`, and the console never shows them in full again.
 
@@ -109,7 +112,10 @@ claude mcp add --transport http podkit https://podcast.example.com/mcp \
 ```
 
 Tokens act as the user they belong to: reporters get analytics tools, editors also get episode tools,
-and admins also get settings tools. A read-only token is limited to analytics.
+and admins also get settings tools. A read-only token is limited to analytics. Managing users, MCP
+tokens and backup restores always needs an admin signed in to the console; tokens can't do those.
+Tokens survive password changes and resets, so revoke them on the *MCP server* page if one may have
+leaked.
 
 ## Development
 

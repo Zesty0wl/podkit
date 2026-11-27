@@ -215,7 +215,7 @@
                 </div>
                 
                 <div class="episode-description">
-                  <xsl:value-of select="description" disable-output-escaping="yes"/>
+                  <xsl:value-of select="description"/>
                 </div>
                 
                 <xsl:if test="link">
