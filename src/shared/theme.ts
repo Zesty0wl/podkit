@@ -245,6 +245,7 @@ export const THEME_TOKENS: ThemeTokenDef[] = [
     placeholder: 'Home = https://example.com/\nPodcast = /podcast',
   },
   { key: 'footer_text', label: 'Footer text', type: 'text', group: 'Header and footer', placeholder: 'Made in Britain.' },
+  bool('mode_switch', 'Show a light/dark switch', 'Header and footer'),
   bool('show_powered_by', 'Show “Powered by PodKit”', 'Header and footer'),
 
   // Comments
@@ -309,6 +310,7 @@ const DEFAULT_TOKENS: Record<string, string> = {
   tagline: '',
   nav_links: '',
   footer_text: '',
+  mode_switch: 'true',
   show_powered_by: 'true',
   comments_remark42_host: '',
   comments_remark42_site_id: '',
@@ -573,9 +575,11 @@ export function themeCss(theme: ResolvedTheme): string {
   ].join(';');
   const light = palette(t, false);
   const dark = palette(t, true);
-  if (t.color_mode === 'light') return `:root{${shared};${light}}`;
-  if (t.color_mode === 'dark') return `:root{${shared};${dark}}`;
-  return `:root{${shared};${light}}@media (prefers-color-scheme:dark){:root{${dark}}}`;
+  // The theme's colour mode is the default. A visitor's choice (the header switch) sets data-mode on
+  // <html> before first paint and wins; without JavaScript the default (or the device) applies.
+  if (t.color_mode === 'light') return `:root{${shared};${light}}:root[data-mode=dark]{${dark}}`;
+  if (t.color_mode === 'dark') return `:root{${shared};${dark}}:root[data-mode=light]{${light}}`;
+  return `:root{${shared};${light}}:root[data-mode=dark]{${dark}}@media (prefers-color-scheme:dark){:root:not([data-mode]){${dark}}}`;
 }
 
 /** Google Fonts stylesheet URL for the theme's fonts, or null when only system fonts are used. */

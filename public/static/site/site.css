@@ -56,6 +56,15 @@ button,input,select{font:inherit;color:inherit}
 .mast{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:1rem;padding:1.1rem 0 .7rem}
 .mast-title{font-family:var(--pk-font-heading);font-weight:900;text-transform:var(--pk-heading-case);font-size:clamp(2.2rem,6vw,3.75rem);letter-spacing:.04em;line-height:1;color:var(--pk-text);text-decoration:none;text-align:center}
 .mast .label:last-child{text-align:right}
+.mast-end{display:flex;align-items:center;justify-content:flex-end;gap:.75rem;min-width:0}
+.mast-end .label{text-align:right}
+.mode-btn{display:none;align-items:center;justify-content:center;width:36px;height:36px;flex:none;border-radius:999px;border:1px solid var(--pk-border);background:transparent;color:var(--pk-muted);cursor:pointer}
+.js .mode-btn{display:inline-flex}
+.mode-btn:hover{color:var(--pk-text);border-color:var(--pk-text)}
+.mode-btn:focus-visible{outline:2px solid var(--pk-accent);outline-offset:2px}
+.mode-btn .mode-sun{display:none}
+[data-mode=dark] .mode-btn .mode-sun{display:block}
+[data-mode=dark] .mode-btn .mode-moon{display:none}
 .mast .label a{color:inherit;text-decoration:none}
 .mast .label a:hover{color:var(--pk-accent)}
 .mast-nav{border-top:1px solid var(--pk-border);padding:.7rem 0}

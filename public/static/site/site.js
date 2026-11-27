@@ -426,13 +426,23 @@
     }
   });
 
+  /* ---------- Light/dark switch (the choice is remembered on this device) ---------- */
+  d.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest && e.target.closest('[data-mode-toggle]');
+    if (!b) return;
+    var next = d.documentElement.getAttribute('data-mode') === 'dark' ? 'light' : 'dark';
+    d.documentElement.setAttribute('data-mode', next);
+    try { localStorage.setItem('pk-mode', next); } catch (err) { /* storage unavailable */ }
+    if (window.REMARK42 && window.REMARK42.changeTheme) window.REMARK42.changeTheme(next);
+  });
+
   /* ---------- Remark42 comments, loaded when the reader scrolls near ---------- */
   var rc = cfg.remark42;
   var host = d.getElementById('remark42');
   if (rc && host) {
     window.remark_config = {
       host: rc.host, site_id: rc.site_id, url: rc.url, components: ['embed'],
-      theme: rc.theme === 'dark' || (rc.theme === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light',
+      theme: d.documentElement.getAttribute('data-mode') === 'dark' ? 'dark' : 'light',
       locale: rc.locale || 'en'
     };
     var loaded = false;

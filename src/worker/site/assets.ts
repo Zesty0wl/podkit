@@ -20,4 +20,12 @@ export const SITE_JS = `/static/site/site.js?v=${fnv1a(js)}`;
 export const PLATFORM_ICON_BASE = '/static/site/platforms/';
 
 /** The one inline script: marks the page as script-enabled before first paint (no layout jump). */
-export const INLINE_JS = "document.documentElement.classList.add('js')";
+/**
+ * Runs before first paint: marks JS as available and applies the colour mode (the visitor's saved
+ * choice, else the theme default from data-default-mode, else the device setting). Its hash is in
+ * the CSP, so keep it a constant.
+ */
+export const INLINE_JS =
+  "var d=document.documentElement;d.classList.add('js');var m=null;try{m=localStorage.getItem('pk-mode')}catch(e){}" +
+  "if(m!=='light'&&m!=='dark'){m=d.getAttribute('data-default-mode');if(m!=='light'&&m!=='dark')m=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}" +
+  "d.setAttribute('data-mode',m)";
