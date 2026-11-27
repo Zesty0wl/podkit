@@ -13,6 +13,7 @@ import { logEvent } from '../../lib/events';
 import { getSetting, openSecret, redactSecrets, sealSecret, setSetting } from '../../lib/settings';
 import { getEpisode } from '../../lib/podcast';
 import { startJob } from '../../jobs/queue';
+import { reportExcerpt, reportStats } from '../../../shared/zen-markdown';
 import {
   AI_SETTINGS_KEY, calculateCost, formatCost, getAiSettings, getProviderKey, isProviderId, listModels, PROVIDERS,
   testProviderKey, type AiSettingsDoc,
@@ -76,7 +77,10 @@ export const zenApi = new Hono<AppEnv>()
     const provider = isProviderId(doc.provider) ? doc.provider : null;
     const key = provider ? await getProviderKey(c.env, doc, provider) : null;
     const [responses, counts, jobs] = await Promise.all([
-      all<ResponseRow>(c.env.DB, `SELECT ${LIST_COLUMNS} FROM zen_responses ORDER BY created_at DESC, id DESC LIMIT 20`),
+      all<ResponseRow & { head: string }>(
+        c.env.DB,
+        `SELECT ${LIST_COLUMNS}, substr(response_text, 1, 6000) AS head FROM zen_responses ORDER BY created_at DESC, id DESC LIMIT 30`,
+      ),
       all<{ response_type: string; n: number }>(c.env.DB, 'SELECT response_type, COUNT(*) AS n FROM zen_responses GROUP BY response_type'),
       runningZenJobs(c.env.DB),
     ]);
@@ -86,7 +90,11 @@ export const zenApi = new Hono<AppEnv>()
       provider_name: provider ? PROVIDERS[provider].name : null,
       default_model: provider ? doc.default_model || PROVIDERS[provider].defaultModel : null,
       analysis_model: doc.analysis_model || null,
-      responses: responses.map((r) => withCost({ ...r, created_at: iso(r.created_at) })),
+      responses: responses.map(({ head, ...r }) => ({
+        ...withCost({ ...r, created_at: iso(r.created_at) }),
+        excerpt: reportExcerpt(head),
+        stats: reportStats(head).slice(0, 4),
+      })),
       counts: Object.fromEntries(counts.map((r) => [r.response_type, r.n])),
       running: jobs,
     });

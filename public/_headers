@@ -1,7 +1,4 @@
-# Static files are served without invoking the Worker. Site CSS/JS URLs carry ?v=<content hash>.
-/static/site/site.*
-  Cache-Control: public, max-age=31536000, immutable
-/static/site/platforms/*
-  Cache-Control: public, max-age=604800
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
+# No long-lived "immutable" caching here on purpose: a header rule also applies to 404s, and during a
+# deploy a page can briefly reference an asset that hasn't reached every location yet. An immutable
+# 404 then breaks that browser for a year. Static assets get ETags, so revalidation is a cheap 304
+# served without invoking the Worker.

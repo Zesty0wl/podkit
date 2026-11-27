@@ -4,6 +4,8 @@
 
 /* App element styles live in the base layer so Kumo's utility classes win. */
 @layer base {
+  /* bump to force new asset names after a caching incident (2026-11-27) */
+  :root { --pk-asset-epoch: 2; }
   html, body, #root { height: 100%; }
   body {
     margin: 0;

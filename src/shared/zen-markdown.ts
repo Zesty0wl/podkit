@@ -270,3 +270,43 @@ export function plainSummary(text: string, max = 220): string {
     .trim();
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
 }
+
+/**
+ * The report's opening as readable prose for list previews: the first paragraph (or first few
+ * bullet points) after any heading, with Markdown removed and hyphenated words intact.
+ */
+export function reportExcerpt(text: string, max = 320): string {
+  const body = (text ?? '')
+    .replace(/```[\s\S]*?```/g, '\n\n')
+    .replace(/```[\s\S]*$/, '') // a fence cut off by a length limit
+    .replace(/\r/g, '');
+  const paras = body.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  let pick = '';
+  for (const p of paras) {
+    if (/^#{1,6}\s/.test(p) && !p.includes('\n')) continue; // a heading on its own
+    if (/^\|/.test(p) || /^(-{3,}|\*{3,})$/.test(p)) continue; // table or rule
+    const lines = p.split('\n').filter((l) => !/^#{1,6}\s/.test(l));
+    const bullets = lines.filter((l) => /^\s*([-*+]|\d+\.)\s+/.test(l));
+    pick = bullets.length === lines.length && bullets.length
+      ? bullets.slice(0, 3).map((l) => l.replace(/^\s*([-*+]|\d+\.)\s+/, '')).join(' ')
+      : lines.join(' ');
+    if (pick.trim()) break;
+  }
+  const plain = pick
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/(^|[\s(])([*_])(\S(?:.*?\S)?)\2(?=[\s.,;:!?)]|$)/g, '$1$3')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/^>\s?/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (plain.length <= max) return plain;
+  const cut = plain.slice(0, max - 1);
+  return cut.slice(0, Math.max(cut.lastIndexOf(' '), max * 0.6)).replace(/[\s,;:–-]+$/, '') + '…';
+}
+
+/** Headline figures from the report's first ```stats block, if it has one. */
+export function reportStats(text: string): StatItem[] {
+  const m = /```stats[^\n]*\n([\s\S]*?)```/.exec(text ?? '');
+  return (m && parseStats(m[1])) || [];
+}
