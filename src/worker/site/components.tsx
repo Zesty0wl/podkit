@@ -262,6 +262,12 @@ export function SiteFooter(props: { site: Site; year?: string }) {
         </p>
         <p>
           <a href={site.feedUrl}>RSS feed</a>
+          {site.settings.youtubePrivacy ? (
+            <>
+              {' · '}
+              <a href="/yt-privacy">Privacy</a>
+            </>
+          ) : null}
           {isOn(site.theme, 'show_powered_by') ? (
             <>
               {' · Powered by PodKit'}

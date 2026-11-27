@@ -136,6 +136,8 @@ export interface SiteSettings {
   glossary: GlossaryPair[];
   /** Cache-busting version for the show cover (`feed` settings document, as the feed uses). */
   artworkVersion: string | null;
+  /** A YouTube API client is configured, so Google requires a link to /yt-privacy. */
+  youtubePrivacy: boolean;
 }
 
 export interface Analytics {
@@ -172,13 +174,14 @@ export async function loadSiteSettings(db: D1Database): Promise<SiteSettings> {
   const rows = await all<{ key: string; value: string }>(
     db,
     `SELECT key, value FROM settings
-     WHERE key IN ('distribution', 'analytics', 'transcript_glossary', 'feed')
+     WHERE key IN ('distribution', 'analytics', 'transcript_glossary', 'feed', 'youtube')
         OR key LIKE 'distribution\\_%' ESCAPE '\\' OR key LIKE 'analytics\\_%' ESCAPE '\\'`,
   );
   // Flatten everything into Docker-style names: distribution_apple_url, analytics_qwa_site, ...
   const flat: Record<string, unknown> = {};
   let glossary: GlossaryPair[] = [];
   let artworkVersion: string | null = null;
+  let youtubePrivacy = false;
   for (const r of rows) {
     let v: unknown;
     try {
@@ -192,6 +195,8 @@ export async function loadSiteSettings(db: D1Database): Promise<SiteSettings> {
           flat[k.startsWith(r.key + '_') ? k : `${r.key}_${k}`] = val;
         }
       }
+    } else if (r.key === 'youtube') {
+      youtubePrivacy = !!str((v as { client_id?: unknown })?.client_id);
     } else if (r.key === 'feed') {
       artworkVersion = versionOf((v as { artwork_version?: unknown })?.artwork_version);
     } else if (r.key === 'transcript_glossary') {
@@ -218,7 +223,7 @@ export async function loadSiteSettings(db: D1Database): Promise<SiteSettings> {
   const gaId = str(flat.analytics_ga_measurement_id);
   const ga = truthy(flat.analytics_ga_enabled) && /^[A-Z0-9-]{4,30}$/i.test(gaId) ? gaId : null;
 
-  return { distribution, analytics: { qwa, plausible, ga }, glossary, artworkVersion };
+  return { distribution, analytics: { qwa, plausible, ga }, glossary, artworkVersion, youtubePrivacy };
 }
 
 /** `artwork_version` (number or word) as a query-string value, or null. */
