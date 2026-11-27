@@ -11,7 +11,8 @@
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "none",
-    "run_worker_first": ["/*", "!/assets/*", "!/static/*"]
+    // The /src, /@vite, /@id, /@fs, /@react-refresh and /node_modules exclusions only matter under `vite dev`.
+    "run_worker_first": ["/*", "!/assets/*", "!/static/*", "!/src/*", "!/@vite/*", "!/@id/*", "!/@fs/*", "!/@react-refresh", "!/node_modules/*"]
   },
 
   "d1_databases": [

@@ -44,7 +44,7 @@ export function buildCsp(src: CspSources, opts: { embed: boolean; scriptHashes: 
     `object-src 'none'`,
     `base-uri 'self'`,
     `form-action 'self'`,
-    opts.embed ? `frame-ancestors *` : `frame-ancestors 'none'`,
+    opts.embed ? `frame-ancestors *` : `frame-ancestors 'self'`,
   ];
   return directives.join('; ');
 }
@@ -55,7 +55,7 @@ export function securityHeaders(headers: Headers, opts: { embed?: boolean; csp?:
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
   headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-  if (!opts.embed) headers.set('X-Frame-Options', 'DENY');
+  if (!opts.embed) headers.set('X-Frame-Options', 'SAMEORIGIN'); // the admin console previews the site in a frame
   if (opts.csp) headers.set('Content-Security-Policy', opts.csp);
 }
 

@@ -206,8 +206,8 @@ describe('show page', () => {
     const res = await get('/podcast');
     expect(res.status).toBe(200);
     expect(res.headers.get('Content-Type')).toContain('text/html');
-    expect(res.headers.get('X-Frame-Options')).toBe('DENY');
-    expect(res.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
+    expect(res.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
+    expect(res.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'self'");
     expect(res.headers.get('Content-Security-Policy')).toContain('https://analytics.example.com');
     expect(res.headers.get('Strict-Transport-Security')).toContain('max-age=63072000');
     expect(res.headers.get('Cache-Control')).toContain('max-age=60');

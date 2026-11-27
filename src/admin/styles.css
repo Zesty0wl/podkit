@@ -2,7 +2,17 @@
 @import "@cloudflare/kumo/styles/tailwind";
 @import "tailwindcss";
 
+/* App element styles live in the base layer so Kumo's utility classes win. */
 @layer base {
   html, body, #root { height: 100%; }
-  body { margin: 0; }
+  body {
+    margin: 0;
+    background: var(--color-kumo-recessed);
+    color: var(--text-color-kumo-default);
+    -webkit-font-smoothing: antialiased;
+  }
+  /* Isolation for Base UI portals (dialogs, menus, toasts). */
+  #root { isolation: isolate; }
+  :focus-visible { outline-offset: 2px; }
+  code, kbd, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 }
