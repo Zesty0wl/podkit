@@ -83,7 +83,7 @@ async function seed() {
       qwa_enabled: true, qwa_site: 'riffology.co', qwa_script_url: 'https://analytics.example.com/t.js',
       plausible_enabled: true, plausible_domain: 'x', plausible_script_url: 'https://plausible.example.com/s.js',
     })),
-    db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)`).bind('transcript_glossary', JSON.stringify({ corrections: [['Rifology', 'Riffology']] })),
+    db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)`).bind('transcript_glossary', JSON.stringify({ corrections: [{ from: 'Rifology', to: 'Riffology' }] })),
   ]);
   await env.MEDIA.put('transcripts/riff096.vtt', VTT);
 }

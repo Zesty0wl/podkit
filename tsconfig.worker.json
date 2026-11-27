@@ -16,5 +16,5 @@
     "outDir": ".tsbuild/worker",
     "types": ["./src/worker/worker-configuration.d.ts", "node", "@cloudflare/vitest-plugin/types"]
   },
-  "include": ["src/worker", "src/shared", "test"]
+  "include": ["src/worker", "src/shared", "test", "test/**/*.json", "tools/migrate/lib"]
 }

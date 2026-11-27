@@ -15,6 +15,7 @@ import { all } from '../lib/db';
 import { LIVE_EPISODES_WHERE, type Person } from '../lib/podcast';
 import { nowIso } from '../lib/time';
 import type { GlossaryPair } from './transcript';
+import { normaliseGlossary } from '../integrations/assemblyai/glossary';
 
 export interface EpisodeSummary {
   id: number;
@@ -200,8 +201,8 @@ export async function loadSiteSettings(db: D1Database): Promise<SiteSettings> {
     } else if (r.key === 'feed') {
       artworkVersion = versionOf((v as { artwork_version?: unknown })?.artwork_version);
     } else if (r.key === 'transcript_glossary') {
-      const c = (v as { corrections?: unknown })?.corrections ?? v;
-      if (Array.isArray(c)) glossary = c.filter((p): p is GlossaryPair => Array.isArray(p) && p.length === 2);
+      // Same document the transcription module edits: {corrections: [{from, to}], boost_terms}.
+      glossary = normaliseGlossary(v).corrections.map((c): GlossaryPair => [c.from, c.to]);
     } else {
       flat[r.key] = v;
     }

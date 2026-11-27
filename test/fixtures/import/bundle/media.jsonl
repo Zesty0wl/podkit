@@ -1,0 +1,6 @@
+{"key":"one.jpg","size":3,"mtime":1700000000,"content_type":"image/jpeg","referenced":true,"sha256":"f8146b6cb4961f87a1519047b8c83402754ed108ade55457d43166e564b7b4fe"}
+{"key":"one.mp3","size":1000,"mtime":1795786365,"content_type":"audio/mpeg","referenced":true,"sha256":"41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"}
+{"key":"one_thumb.webp","size":1,"mtime":1795786365,"content_type":"image/webp","referenced":false,"sha256":"50e721e49c013f00c62cf59f2163542a9d8df02464efeb615d31051b0fddc326"}
+{"key":"two.mp3","size":2000,"mtime":1795786365,"content_type":"audio/mpeg","referenced":true,"sha256":"d4c6e5ac27e3c25dd200c9efbb07e9018132f434883fa5b700ce00f41363be5b"}
+{"key":"episodes/old.mp3","size":3,"mtime":1795786365,"content_type":"audio/mpeg","referenced":false,"sha256":"cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4"}
+{"key":"podcast/cover.jpg","size":5,"mtime":1795786365,"content_type":"image/jpeg","referenced":true,"sha256":"3fa405a8301ace34d11cf44a816080b8f0e49a48fbd048b8aef1543a8c58bdb6"}

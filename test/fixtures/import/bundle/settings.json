@@ -1,0 +1,94 @@
+{
+  "settings": {
+    "ai_settings": {
+      "provider": "anthropic"
+    },
+    "distribution_spotify_url": "https://open.spotify.com/show/x",
+    "excluded_download_ips": [
+      "1.2.3.4"
+    ],
+    "mcp": {
+      "enabled": true
+    },
+    "youtube": {
+      "client_id": "cid",
+      "enabled": true,
+      "last_sync_at": "2026-07-01T11:00:00Z"
+    },
+    "social_settings": {
+      "backfill_enabled": true,
+      "omnipost": {
+        "api_url": "https://omni",
+        "enabled": true
+      }
+    },
+    "vault": {
+      "enabled": true
+    },
+    "podcastindex_feed_id": 7
+  },
+  "secrets": [
+    {
+      "path": [
+        "ai_settings",
+        "anthropic_api_key_enc"
+      ],
+      "name": "ai_settings.anthropic_api_key",
+      "value": "sk-ant-test"
+    },
+    {
+      "path": [
+        "youtube",
+        "client_secret_enc"
+      ],
+      "name": "youtube.client_secret",
+      "value": "yt-secret"
+    },
+    {
+      "path": [
+        "youtube",
+        "refresh_token_enc"
+      ],
+      "name": "youtube.refresh_token",
+      "value": "yt-refresh"
+    },
+    {
+      "path": [
+        "social_settings",
+        "omnipost",
+        "api_token_enc"
+      ],
+      "name": "social_settings.omnipost.api_token",
+      "value": "omni-token"
+    },
+    {
+      "path": [
+        "vault",
+        "api_key_enc"
+      ],
+      "name": "vault.api_key",
+      "value": "vault-key"
+    },
+    {
+      "path": [
+        "podcastindex_api_key"
+      ],
+      "name": "podcastindex_api_key",
+      "value": "PIKEY"
+    },
+    {
+      "path": [
+        "podcastindex_api_secret"
+      ],
+      "name": "podcastindex_api_secret",
+      "value": "PISECRET"
+    }
+  ],
+  "dropped": {
+    "cloudflare": {
+      "zone_id": "z1",
+      "domain": "example.com",
+      "enabled": true
+    }
+  }
+}

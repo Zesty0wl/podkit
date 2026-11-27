@@ -9,3 +9,5 @@ dist/
 # migration bundles contain plaintext secrets and personal data
 podkit-export*/
 *.podkit-export
+__pycache__/
+.import-state.json

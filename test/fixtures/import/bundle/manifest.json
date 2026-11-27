@@ -1,0 +1,115 @@
+{
+  "format": "podkit-export",
+  "format_version": 1,
+  "kind": "full",
+  "created_at": "2026-11-27T12:00:00Z",
+  "since": null,
+  "youtube_from": null,
+  "source": {
+    "app_version": "0.5.4",
+    "schema_version": 21,
+    "timezone": "Europe/London",
+    "tz_database": "zoneinfo",
+    "downloads_present": true,
+    "data_dir": "/var/lib/podkit"
+  },
+  "show": {
+    "title": "Test Show",
+    "base_url": "https://show.example",
+    "guid": "show-guid"
+  },
+  "counts": {
+    "secrets": 7,
+    "episodes": 4,
+    "users": 2,
+    "api_tokens": 1,
+    "zen_responses": 1,
+    "zen_prompts": 1,
+    "social_posts": 2,
+    "youtube_videos": 1,
+    "downloads_media": 9,
+    "downloads_youtube_rows": 4,
+    "downloads_youtube_views": 4,
+    "media_files": 6,
+    "media_bytes": 3012,
+    "media_unreferenced": 2
+  },
+  "dropped_settings": {
+    "cloudflare": {
+      "zone_id": "z1",
+      "domain": "example.com",
+      "enabled": true
+    }
+  },
+  "secret_names": [
+    "ai_settings.anthropic_api_key",
+    "youtube.client_secret",
+    "youtube.refresh_token",
+    "social_settings.omnipost.api_token",
+    "vault.api_key",
+    "podcastindex_api_key",
+    "podcastindex_api_secret"
+  ],
+  "warnings": [
+    "Episode 3 (three) is scheduled for 2027-06-07 05:00 Europe/London time; imported as 2027-06-07T04:00:00Z, the same moment. Its feed pubDate will read 04:00 +0000 instead of the 05:00 +0000 the old feed would have shown.",
+    "Could not decrypt ai_settings.openai_api_key (Error: wrong value); it was not exported. Re-enter it after the import.",
+    "Referenced media file is missing from media/: three.mp3"
+  ],
+  "files": {
+    "podcast.json": {
+      "sha256": "3dcd2e1d898941b3d084ea6ee928f8751dda0684e7fc62bcf38130216a833367",
+      "bytes": 1003,
+      "rows": null
+    },
+    "settings.json": {
+      "sha256": "e6c8a2286dcc6922256e9e565963cb5742d67eacaa60856091d3d87eff50a587",
+      "bytes": 1794,
+      "rows": null
+    },
+    "episodes.jsonl": {
+      "sha256": "341071f3ac03305cecda5b7cb03feaf51ee0fad8f19db01cf41c55bcfa28ec65",
+      "bytes": 2611,
+      "rows": 4
+    },
+    "users.jsonl": {
+      "sha256": "8832083291eb369f511eb42d26c1905b373e305b32fc35d42e8d1969e1465f2d",
+      "bytes": 340,
+      "rows": 2
+    },
+    "api_tokens.jsonl": {
+      "sha256": "d1170c4aa77907087b2f605cb9a9f4935c710e32666c9ffab468e7ce73e13707",
+      "bytes": 245,
+      "rows": 1
+    },
+    "zen_responses.jsonl": {
+      "sha256": "290d3cc2afa4b63bd7a2df82ea12eded505f49bab43d4779f98045d1d4c91ac0",
+      "bytes": 202,
+      "rows": 1
+    },
+    "zen_prompts.jsonl": {
+      "sha256": "f58296bf566676c0f31cb3e05f43f4ef1e6e34ad02d124608ee667752b561547",
+      "bytes": 99,
+      "rows": 1
+    },
+    "social_posts.jsonl": {
+      "sha256": "db7d274a194feb7480db10eba86e9ae313a7205c7adfdce03b66dddac2eab6a3",
+      "bytes": 974,
+      "rows": 2
+    },
+    "youtube_videos.jsonl": {
+      "sha256": "372e5ca1e4ef7915ef762810a02551a96df47322175f6e5283fd3240b41d717c",
+      "bytes": 213,
+      "rows": 1
+    },
+    "downloads.jsonl.gz": {
+      "sha256": "034a0c44108a6e82bead62e3b7b99682bb49a25baf6887f03b457131025fa258",
+      "bytes": 542,
+      "rows": 13
+    },
+    "media.jsonl": {
+      "sha256": "260cc4804cb95fae917e4346be494d7e9bcc29023bf6261e5cdd27612c9904a5",
+      "bytes": 1042,
+      "rows": 6
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "title": "Test Show",
+  "description": "d",
+  "author": "a",
+  "email": "e@example.com",
+  "website_url": "",
+  "language": "en",
+  "copyright": "",
+  "artwork_key": "podcast/cover.jpg",
+  "artwork_version": 1795786365,
+  "explicit": 0,
+  "categories": [
+    {
+      "category": "Music"
+    }
+  ],
+  "base_url": "https://show.example",
+  "guid": "show-guid",
+  "podcast_type": "episodic",
+  "podtrac_enabled": 0,
+  "podtrac_prefix": "",
+  "op3_enabled": 1,
+  "op3_prefix": "https://op3.dev/e/",
+  "setup_completed": 1,
+  "description_footer": "<p>f</p>",
+  "feed_redirect_enabled": 0,
+  "feed_redirect_url": "",
+  "feed_redirect_type": 301,
+  "new_feed_url_enabled": 0,
+  "new_feed_url": "",
+  "funding_url": "",
+  "funding_text": "",
+  "location_name": "",
+  "location_geo": "",
+  "location_osm": "",
+  "persons": [
+    {
+      "name": "Host"
+    }
+  ],
+  "timezone": "Europe/London",
+  "website_theme": "riffology",
+  "created_at": "2025-01-01T10:00:00Z",
+  "updated_at": "2026-01-01T10:00:00Z"
+}
