@@ -73,7 +73,7 @@ export default function SeriesChart({
     return {
       backgroundColor: 'transparent',
       animationDuration: 300,
-      grid: { left: 8, right: 12, top: 12, bottom: 4, containLabel: true },
+      grid: { left: 8, right: 12, top: 12, bottom: 4, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
       aria: { enabled: true, label: { description: ariaLabel } },
       xAxis: {
         type: 'category',

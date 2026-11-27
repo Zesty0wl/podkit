@@ -300,7 +300,7 @@ export default function Website() {
           </a>
         }
       />
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="space-y-5">
           <Section title="Style" description="Start from a style, then adjust anything below.">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

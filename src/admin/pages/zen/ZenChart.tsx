@@ -30,7 +30,7 @@ export default function ZenChart({ spec }: { spec: ChartSpec }) {
     const value = { type: 'value' as const, name: spec.unit || undefined, nameTextStyle: { align: 'left' as const } };
     return {
       color: spec.series.map((_, i) => ChartPalette.categorical(i, dark)),
-      grid: { left: 8, right: 16, top: spec.series.length > 1 ? 36 : 16, bottom: 8, containLabel: true },
+      grid: { left: 8, right: 16, top: spec.series.length > 1 ? 36 : 16, bottom: 8, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
       legend: spec.series.length > 1 ? { top: 0 } : undefined,
       tooltip: { trigger: 'axis', axisPointer: { type: spec.type === 'line' ? 'line' : 'shadow' } },
       xAxis: horizontal ? value : category,

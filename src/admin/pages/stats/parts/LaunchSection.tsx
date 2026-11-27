@@ -95,7 +95,7 @@ export function EpisodesTable({ rows, selected, onToggle, highlight }: { rows: L
   }, [rows, sort]);
   const shown = all ? sorted : sorted.slice(0, 25);
   const head = (key: SortKey, label: string, title?: string, right = true) => (
-    <Table.Head className={right ? 'text-right' : ''} aria-sort={sort.key === key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+    <Table.Head key={key} className={right ? 'text-right' : ''} aria-sort={sort.key === key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
       <button type="button" title={title} className="inline-flex items-center gap-1 whitespace-nowrap font-medium hover:text-kumo-default" onClick={() => setSort((s) => ({ key, dir: s.key === key ? ((-s.dir) as 1 | -1) : key === 'title' ? 1 : -1 }))}>
         {label}
         {sort.key === key && <span aria-hidden="true">{sort.dir === 1 ? '↑' : '↓'}</span>}
