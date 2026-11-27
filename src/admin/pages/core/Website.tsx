@@ -537,8 +537,9 @@ export default function Website() {
     if (n) {
       const keep = await confirm({
         title: 'Keep your adjustments?',
-        description: `You have ${n} custom setting${n === 1 ? '' : 's'} on top of the current style. Keep them with the new style, or choose Cancel to start clean.`,
+        description: `You have ${n} custom setting${n === 1 ? '' : 's'} on top of the current style. Keep them with the new style, or start clean.`,
         confirmLabel: 'Keep them',
+        cancelLabel: 'Start clean',
       });
       setDraft({ ...draft, preset: id, tokens: keep ? draft.tokens : {} });
     } else setDraft({ ...draft, preset: id });

@@ -11,6 +11,7 @@ export interface ConfirmOptions {
   title: string;
   description?: ReactNode;
   confirmLabel?: string;
+  cancelLabel?: string;
   destructive?: boolean;
   /** The user must type this exactly before confirming. */
   typeToConfirm?: string;
@@ -54,7 +55,7 @@ export function useConfirm(): [ReactNode, (o: ConfirmOptions) => Promise<boolean
         )}
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="secondary" onClick={() => close(false)}>
-            Cancel
+            {opts?.cancelLabel ?? 'Cancel'}
           </Button>
           <Button variant={opts?.destructive ? 'destructive' : 'primary'} disabled={!ready} onClick={() => close(true)}>
             {opts?.confirmLabel ?? 'Confirm'}
