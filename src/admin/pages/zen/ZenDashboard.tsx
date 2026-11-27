@@ -228,13 +228,14 @@ export default function ZenDashboard() {
 
           <div className="grid gap-4 md:grid-cols-3">
             {ANALYSES.map((a) => (
-              <LayerCard key={a.kind}>
+              <LayerCard key={a.kind} className="h-full min-w-0">
                 <LayerCard.Secondary className="flex items-center gap-2 font-medium">
                   {a.icon}
                   {a.title}
                 </LayerCard.Secondary>
-                <LayerCard.Primary className="flex h-full flex-col gap-3">
-                  <p className="text-sm text-kumo-subtle">{a.text}</p>
+                {/* grow (not h-full): the body fills what the title strip leaves, so nothing overflows the card */}
+                <LayerCard.Primary className="flex min-w-0 grow flex-col gap-3">
+                  <p className="text-sm break-words text-kumo-subtle">{a.text}</p>
                   {a.kind === 'deep_dive' && (
                     <>
                       <Select
