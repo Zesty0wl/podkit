@@ -53,13 +53,22 @@ out of git (`.gitignore` already excludes `podkit-export*/`), and delete it once
 Each show gets its own Worker, D1 database and R2 bucket.
 
 ```sh
-cd "Cloudflare Projects/podkit"
+cd podkit
 npx wrangler login
 npx wrangler d1 create podkit-riffology           # note the database_id it prints
 npx wrangler r2 bucket create podkit-riffology-media
 ```
 
-Edit `wrangler.jsonc` for this show (keep the file per show, for example on a branch):
+Copy `wrangler.jsonc` to a per-show file such as `wrangler.riffology.jsonc` (files named
+`wrangler.*.jsonc` are git-ignored, so keep a copy somewhere private) and select it for every command in
+this shell:
+
+```sh
+cp wrangler.jsonc wrangler.riffology.jsonc
+export PODKIT_CONFIG=wrangler.riffology.jsonc
+```
+
+Then edit the copy:
 
 - `"name": "podkit-riffology"`
 - `d1_databases[0]`: `"database_name": "podkit-riffology"` and `"database_id": "<id from above>"`
@@ -70,7 +79,7 @@ Set the secret key in **your own terminal**. Without a TTY, `wrangler secret put
 
 ```sh
 openssl rand -hex 32           # copy the output into your password manager first
-npx wrangler secret put SECRET_KEY
+npm run secret:put             # uses $PODKIT_CONFIG
 ```
 
 `SECRET_KEY` encrypts every stored API key and signs sessions. If you lose it, all integrations must be

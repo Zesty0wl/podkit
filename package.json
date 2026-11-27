@@ -13,9 +13,10 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "cf-typegen": "wrangler types src/worker/worker-configuration.d.ts",
-    "db:migrate:local": "wrangler d1 migrations apply DB --local",
-    "db:migrate": "wrangler d1 migrations apply DB --remote",
-    "podkit-import": "tsx tools/migrate/import.ts"
+    "db:migrate:local": "wrangler d1 migrations apply DB --local -c ${PODKIT_CONFIG:-wrangler.jsonc}",
+    "db:migrate": "wrangler d1 migrations apply DB --remote -c ${PODKIT_CONFIG:-wrangler.jsonc}",
+    "podkit-import": "tsx tools/migrate/import.ts",
+    "secret:put": "wrangler secret put SECRET_KEY -c ${PODKIT_CONFIG:-wrangler.jsonc}"
   },
   "dependencies": {
     "@cloudflare/kumo": "^2.19.0",

@@ -11,3 +11,5 @@ podkit-export*/
 *.podkit-export
 __pycache__/
 .import-state.json
+# Per-show deployment configs (copies of wrangler.jsonc with your IDs); keep them in a private place.
+wrangler.*.jsonc
