@@ -1,0 +1,7 @@
+# Static files are served without invoking the Worker. Site CSS/JS URLs carry ?v=<content hash>.
+/static/site/site.*
+  Cache-Control: public, max-age=31536000, immutable
+/static/site/platforms/*
+  Cache-Control: public, max-age=604800
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
