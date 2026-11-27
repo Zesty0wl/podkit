@@ -66,9 +66,9 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   const auth = c.req.header('Authorization');
   if (auth?.startsWith('Bearer ')) {
     const raw = auth.slice(7).trim();
-    const row = await first<UserRow & { token_id: number; read_only: number }>(
+    const row = await first<UserRow & { token_id: number; read_only: number; last_used_at: string | null }>(
       c.env.DB,
-      `SELECT u.id, u.username, u.email, u.role, u.is_active, t.id AS token_id, t.read_only
+      `SELECT u.id, u.username, u.email, u.role, u.is_active, t.id AS token_id, t.read_only, t.last_used_at
          FROM api_tokens t JOIN users u ON u.id = t.user_id
         WHERE t.token_hash = ? AND t.revoked = 0`,
       await sha256Hex(raw),
@@ -77,7 +77,10 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
       c.set('user', { id: row.id, username: row.username, email: row.email, role: row.role });
       c.set('readOnly', !!row.read_only);
       c.set('authMethod', 'token');
-      c.executionCtx.waitUntil(run(c.env.DB, 'UPDATE api_tokens SET last_used_at = ? WHERE id = ?', nowIso(), row.token_id));
+      // Record usage at most every 5 minutes so busy MCP clients don't write on every call.
+      if (!row.last_used_at || Date.parse(row.last_used_at) < Date.now() - 300_000) {
+        c.executionCtx.waitUntil(run(c.env.DB, 'UPDATE api_tokens SET last_used_at = ? WHERE id = ?', nowIso(), row.token_id));
+      }
     }
     return next();
   }
