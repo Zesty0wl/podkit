@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Input } from '@cloudflare/kumo/components/input';
 import { Banner } from '@cloudflare/kumo/components/banner';
-import { WarningCircle } from '@phosphor-icons/react';
+import { AlertIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { navigate, useSearchParams } from '../../lib/router';
 import { useSession, type SessionInfo } from '../../lib/session';
@@ -32,15 +32,14 @@ export default function Login() {
   };
 
   return (
-    <AuthCard title="Sign in" subtitle="Manage your podcast">
-      <form onSubmit={submit} className="space-y-4" noValidate>
-        {error && <Banner variant="error" icon={<WarningCircle weight="fill" />} description={error} />}
-        <Input label="Email or name" type="text" autoComplete="username" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} />
-        <Input label="Password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-        <Button type="submit" variant="primary" className="w-full justify-center" loading={busy} disabled={!email || !password}>
+    <AuthCard title="Sign in to PodKit" subtitle="Manage your podcast." footer="Forgotten your password? Ask an admin for a reset link.">
+      <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
+        {error && <Banner variant="error" icon={<AlertIcon size={16} />} description={error} />}
+        <Input label="Email or name" size="lg" type="text" autoComplete="username" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <Input label="Password" size="lg" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        <Button type="submit" variant="primary" size="lg" className="mt-1 w-full justify-center" loading={busy} disabled={!email || !password}>
           Sign in
         </Button>
-        <p className="text-center text-xs text-kumo-subtle">Forgotten your password? Ask an admin for a reset link.</p>
       </form>
     </AuthCard>
   );

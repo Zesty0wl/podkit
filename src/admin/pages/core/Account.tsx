@@ -5,7 +5,8 @@ import { api } from '../../lib/api';
 import { Link } from '../../lib/router';
 import { useSession } from '../../lib/session';
 import { notify } from '../../components/toast';
-import { PageHeader, Section } from '../../components/ui';
+import { PageHeader } from '../../components/ui';
+import { GroupActions, RowValue, SettingsGroup, SettingsPage, SettingsRow } from './settings-ui';
 
 const ROLE_LABEL = { admin: 'Admin', editor: 'Editor', report: 'Reports only' } as const;
 
@@ -61,28 +62,51 @@ export default function Account() {
   };
 
   const profileDirty = profile.username !== me.username || profile.email !== me.email;
+  const mismatch = !!pw.confirm && pw.next !== pw.confirm;
+  const tooShort = !!pw.next && pw.next.length < 10;
 
   return (
-    <>
-      <PageHeader title="Your account" description={`Signed in as ${me.email} · ${ROLE_LABEL[me.role]}`} />
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Section title="Profile">
-          <form onSubmit={saveProfile} className="space-y-4">
-            <Input label="Display name" autoComplete="nickname" value={profile.username} onChange={(e) => setProfile({ ...profile, username: e.target.value })} />
-            <Input label="Email" type="email" autoComplete="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} description="You sign in with this." />
+    <SettingsPage
+      header={
+        <PageHeader
+          title="Your account"
+          description={`Signed in as ${me.email}, with ${me.role === 'report' ? 'read-only access' : `${ROLE_LABEL[me.role].toLowerCase()} access`}.`}
+        />
+      }
+    >
+
+      <form onSubmit={saveProfile}>
+        <SettingsGroup title="Profile">
+          <SettingsRow label="Name" help="Shown in the activity log." htmlFor="acct-name" field>
+            <Input id="acct-name" autoComplete="nickname" value={profile.username} onChange={(e) => setProfile({ ...profile, username: e.target.value })} />
+          </SettingsRow>
+          <SettingsRow label="Email" help="You sign in with this." htmlFor="acct-email" field>
+            <Input id="acct-email" type="email" autoComplete="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} />
+          </SettingsRow>
+          <SettingsRow label="Role" help={me.role === 'admin' ? undefined : 'Only an admin can change it.'}>
+            <RowValue>{ROLE_LABEL[me.role]}</RowValue>
+          </SettingsRow>
+          <GroupActions>
             <Button type="submit" variant="primary" loading={busy === 'profile'} disabled={!profileDirty}>
               Save profile
             </Button>
-          </form>
-        </Section>
-        <Section
+          </GroupActions>
+        </SettingsGroup>
+      </form>
+
+      <form onSubmit={changePassword}>
+        <SettingsGroup
           title="Password"
           description={
             <>
-              Changing it signs you out of other devices. API tokens keep working
+              Changing it signs you out of your other devices. API tokens keep working
               {me.role === 'admin' ? (
                 <>
-                  : revoke them on the <Link href="/admin/mcp">MCP page</Link> if you need to.
+                  ; revoke them on the{' '}
+                  <Link href="/admin/mcp" className="text-kumo-link hover:underline">
+                    MCP page
+                  </Link>{' '}
+                  if you need to.
                 </>
               ) : (
                 '; ask an admin to revoke yours if you need to.'
@@ -90,22 +114,46 @@ export default function Account() {
             </>
           }
         >
-          <form onSubmit={changePassword} className="space-y-4">
-            <input type="text" autoComplete="username" value={me.email} readOnly hidden />
-            <Input label="Current password" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
-            <Input label="New password" type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} description="At least 10 characters." />
-            <Input label="Confirm new password" type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} />
-            <Button type="submit" variant="primary" loading={busy === 'password'} disabled={!pw.current || pw.next.length < 10 || !pw.confirm}>
+          <input type="text" autoComplete="username" value={me.email} readOnly hidden />
+          <SettingsRow label="Current password" htmlFor="acct-pw-current" field>
+            <Input id="acct-pw-current" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
+          </SettingsRow>
+          <SettingsRow label="New password" help="At least 10 characters." htmlFor="acct-pw-new" field>
+            <Input
+              id="acct-pw-new"
+              type="password"
+              autoComplete="new-password"
+              value={pw.next}
+              onChange={(e) => setPw({ ...pw, next: e.target.value })}
+              variant={tooShort ? 'error' : 'default'}
+            />
+          </SettingsRow>
+          <SettingsRow label="Confirm new password" htmlFor="acct-pw-confirm" field>
+            <Input
+              id="acct-pw-confirm"
+              type="password"
+              autoComplete="new-password"
+              value={pw.confirm}
+              onChange={(e) => setPw({ ...pw, confirm: e.target.value })}
+              variant={mismatch ? 'error' : 'default'}
+            />
+            {mismatch && <p className="mt-1.5 text-sm text-kumo-danger">The passwords don’t match.</p>}
+          </SettingsRow>
+          <GroupActions>
+            <Button type="submit" variant="primary" loading={busy === 'password'} disabled={!pw.current || pw.next.length < 10 || !pw.confirm || mismatch}>
               Change password
             </Button>
-          </form>
-        </Section>
-        <Section title="Devices" description="Sign out of PodKit everywhere except this browser, for example after using a shared computer.">
-          <Button loading={busy === 'sessions'} onClick={signOutOthers}>
+          </GroupActions>
+        </SettingsGroup>
+      </form>
+
+      <SettingsGroup title="Devices">
+        <SettingsRow label="Other devices" help="Sign out of PodKit everywhere except this browser, for example after using a shared computer.">
+          <Button variant="secondary" loading={busy === 'sessions'} onClick={signOutOthers}>
             Sign out other devices
           </Button>
-        </Section>
-      </div>
-    </>
+        </SettingsRow>
+      </SettingsGroup>
+    </SettingsPage>
   );
 }

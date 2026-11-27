@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import { Badge } from '@cloudflare/kumo/components/badge';
+import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { ClipboardText } from '@cloudflare/kumo/components/clipboard-text';
 import { Dialog } from '@cloudflare/kumo/components/dialog';
 import { DropdownMenu } from '@cloudflare/kumo/components/dropdown';
 import { Input } from '@cloudflare/kumo/components/input';
-import { Table } from '@cloudflare/kumo/components/table';
-import { DotsThree, Key, PencilSimple, Plus, SignOut, Trash, UserMinus, UserPlus, X } from '@phosphor-icons/react';
+import { Switch } from '@cloudflare/kumo/components/switch';
+import { KebabHorizontalIcon, XIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
 import { Link } from '../../lib/router';
@@ -14,7 +15,8 @@ import type { Role } from '../../lib/session';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { formatDateTime, relativeTime } from '../../components/format';
 import { notify } from '../../components/toast';
-import { ErrorState, FieldLabel, Loading, PageHeader } from '../../components/ui';
+import { ErrorState, Loading, PageHeader } from '../../components/ui';
+import { SettingsPage } from './settings-ui';
 
 interface UserRow {
   id: number;
@@ -34,31 +36,59 @@ interface LinkInfo {
   expires_at: string;
 }
 
-const ROLE_HELP: Record<Role, string> = {
-  admin: 'Everything, including settings, users and backups',
-  editor: 'Episodes, transcripts, AI and social posts',
-  report: 'Read-only: dashboard, stats and episodes',
-};
-const ROLE_LABEL: Record<Role, string> = { admin: 'Admin', editor: 'Editor', report: 'Reports only' };
+const ROLES: { value: Role; label: string; help: string }[] = [
+  { value: 'admin', label: 'Admin', help: 'Everything, including settings, users and backups.' },
+  { value: 'editor', label: 'Editor', help: 'Episodes, transcripts, AI insights and social posts.' },
+  { value: 'report', label: 'Reports only', help: 'Read-only: the dashboard, stats and episodes.' },
+];
+const ROLE_LABEL = Object.fromEntries(ROLES.map((r) => [r.value, r.label])) as Record<Role, string>;
 
-function RoleSelect({ value, onChange, disabled }: { value: Role; onChange: (r: Role) => void; disabled?: boolean }) {
+/** Signed-in status that needs attention; nothing for an ordinary active account. */
+function statusOf(u: UserRow): { label: string; variant: 'warning' | 'neutral' } | null {
+  if (!u.is_active) return { label: 'Deactivated', variant: 'neutral' };
+  if (!u.has_password) return { label: u.pending_link ? 'Invited' : 'No password', variant: 'warning' };
+  if (u.pending_link) return { label: 'Reset link sent', variant: 'neutral' };
+  return null;
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? '?') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+}
+
+function RolePicker({ value, onChange }: { value: Role; onChange: (r: Role) => void }) {
   return (
-    <div>
-      <FieldLabel htmlFor="role">Role</FieldLabel>
-      <select
-        id="role"
-        disabled={disabled}
-        value={value}
-        onChange={(e) => onChange(e.target.value as Role)}
-        className="h-9 w-full rounded-lg border border-kumo-line bg-kumo-base px-2 text-sm text-kumo-default disabled:opacity-60"
-      >
-        {(Object.keys(ROLE_LABEL) as Role[]).map((r) => (
-          <option key={r} value={r}>
-            {ROLE_LABEL[r]}
-          </option>
-        ))}
-      </select>
-      <p className="mt-1 text-xs text-kumo-subtle">{ROLE_HELP[value]}</p>
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-2 text-base font-medium text-kumo-default">Role</legend>
+      <div role="radiogroup" aria-label="Role" className="flex flex-col gap-2">
+        {ROLES.map((r) => {
+          const on = r.value === value;
+          return (
+            <button
+              key={r.value}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => onChange(r.value)}
+              className={`flex flex-col gap-0.5 rounded-lg px-4 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kumo-focus ${
+                on ? 'bg-kumo-base ring-2 ring-kumo-brand' : 'bg-kumo-base ring ring-kumo-line hover:bg-kumo-tint'
+              }`}
+            >
+              <span className="font-medium text-kumo-strong">{r.label}</span>
+              <span className="text-sm text-kumo-subtle">{r.help}</span>
+            </button>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+function DialogHeader({ title }: { title: string }) {
+  return (
+    <div className="mb-5 flex items-start justify-between gap-4">
+      <Dialog.Title className="text-xl font-semibold text-kumo-strong">{title}</Dialog.Title>
+      <Dialog.Close render={(p) => <Button {...p} variant="ghost" shape="square" icon={<XIcon size={16} />} aria-label="Close" />} />
     </div>
   );
 }
@@ -67,22 +97,24 @@ function LinkDialog({ link, name, onClose }: { link: LinkInfo | null; name: stri
   return (
     <Dialog.Root open={!!link} onOpenChange={(o: boolean) => !o && onClose()}>
       <Dialog size="lg" className="p-6">
-        <div className="mb-3 flex items-start justify-between gap-4">
-          <Dialog.Title className="text-lg font-semibold">{link?.purpose === 'invite' ? `Invite link for ${name}` : `Password reset link for ${name}`}</Dialog.Title>
-          <Dialog.Close render={(p) => <Button {...p} variant="ghost" shape="square" icon={X} aria-label="Close" />} />
-        </div>
-        <Dialog.Description className="mb-4 text-sm text-kumo-subtle">
-          PodKit doesn't send email. Copy this link and send it to {name} yourself. It works once and expires {link ? formatDateTime(link.expires_at) : ''}. It
-          won't be shown again.
+        <DialogHeader title={link?.purpose === 'invite' ? `Invite link for ${name}` : `Password reset link for ${name}`} />
+        <Dialog.Description className="mb-4 text-base text-kumo-default">
+          PodKit doesn't send email. Copy this link and send it to {name} yourself.
+        </Dialog.Description>
+        {link && <ClipboardText size="base" text={link.url} />}
+        <p className="mt-3 text-sm text-kumo-subtle">
+          It works once, expires {link ? formatDateTime(link.expires_at) : ''} and won't be shown again.
           {link?.purpose === 'reset' && (
             <>
               {' '}
-              Setting a new password signs {name} out everywhere, but their API tokens keep working: revoke them on the <Link href="/admin/mcp">MCP page</Link> if
-              they might be compromised.
+              A new password signs {name} out everywhere, but their API tokens keep working: revoke them on the{' '}
+              <Link href="/admin/mcp" className="text-kumo-link hover:underline">
+                MCP page
+              </Link>{' '}
+              if they might be compromised.
             </>
           )}
-        </Dialog.Description>
-        {link && <ClipboardText text={link.url} />}
+        </p>
         <div className="mt-6 flex justify-end">
           <Dialog.Close render={(p) => <Button {...p} variant="primary">Done</Button>} />
         </div>
@@ -123,20 +155,15 @@ function UserDialog({ user, open, onClose, onSaved }: { user: UserRow | null; op
   };
   return (
     <Dialog.Root open={open} onOpenChange={(o: boolean) => !o && onClose()}>
-      <Dialog size="lg" className="p-6">
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <Dialog.Title className="text-lg font-semibold">{user ? `Edit ${user.username}` : 'Add a user'}</Dialog.Title>
-          <Dialog.Close render={(p) => <Button {...p} variant="ghost" shape="square" icon={X} aria-label="Close" />} />
-        </div>
-        <form onSubmit={submit} className="space-y-4">
-          {error && (
-            <p role="alert" className="text-sm text-kumo-danger">
-              {error}
-            </p>
-          )}
-          <Input label="Display name" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} />
-          <Input label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
-          <RoleSelect value={f.role} onChange={(role) => setF({ ...f, role })} />
+      <Dialog size="lg" className="max-h-[90dvh] overflow-y-auto p-6">
+        <DialogHeader title={user ? `Edit ${user.username}` : 'Add a user'} />
+        <form onSubmit={submit} className="flex flex-col gap-5">
+          {error && <Banner variant="error" description={error} />}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input label="Name" autoComplete="off" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} />
+            <Input label="Email" type="email" autoComplete="off" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+          </div>
+          <RolePicker value={f.role} onChange={(role) => setF({ ...f, role })} />
           {user ? (
             <Input
               label="New password"
@@ -144,28 +171,38 @@ function UserDialog({ user, open, onClose, onSaved }: { user: UserRow | null; op
               autoComplete="new-password"
               value={f.password}
               onChange={(e) => setF({ ...f, password: e.target.value })}
-              description={
-                <>
-                  Leave empty to keep the current one. A reset link is usually better. A new password signs them out everywhere; their API tokens keep working
-                  until you revoke them on the <Link href="/admin/mcp">MCP page</Link>.
-                </>
-              }
+              description="Leave empty to keep the current one; a reset link is usually better. A new password signs them out everywhere."
             />
           ) : (
-            <>
-              <label className="flex items-center gap-2 text-sm text-kumo-default">
-                <input type="checkbox" checked={withPassword} onChange={(e) => setWithPassword(e.target.checked)} />
-                Set a password now instead of sending an invite link
-              </label>
+            <div className="flex flex-col gap-3 rounded-lg bg-kumo-recessed p-4">
+              <div className="flex items-center justify-between gap-4">
+                <label htmlFor="user-set-password" className="min-w-0">
+                  <span className="block text-base text-kumo-strong">Set a password now</span>
+                  <span className="block text-sm text-kumo-subtle">Otherwise you get an invite link to send them.</span>
+                </label>
+                <Switch id="user-set-password" checked={withPassword} onCheckedChange={(v: boolean) => setWithPassword(v)} aria-label="Set a password now" />
+              </div>
               {withPassword && (
-                <Input label="Password" type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} description="At least 10 characters." />
+                <Input
+                  aria-label="Password"
+                  placeholder="At least 10 characters"
+                  type="password"
+                  autoComplete="new-password"
+                  value={f.password}
+                  onChange={(e) => setF({ ...f, password: e.target.value })}
+                />
               )}
-            </>
+            </div>
           )}
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2 pt-1">
             <Dialog.Close render={(p) => <Button {...p} variant="secondary">Cancel</Button>} />
-            <Button type="submit" variant="primary" loading={busy} disabled={!f.username.trim() || !f.email.trim()}>
-              {user ? 'Save' : withPassword ? 'Create user' : 'Create and get invite link'}
+            <Button
+              type="submit"
+              variant="primary"
+              loading={busy}
+              disabled={!f.username.trim() || !f.email.trim() || (!user && withPassword && f.password.length < 10)}
+            >
+              {user ? 'Save' : withPassword ? 'Add user' : 'Add and get invite link'}
             </Button>
           </div>
         </form>
@@ -235,104 +272,84 @@ export default function Users() {
       notify.success(`${u.username} has been signed out everywhere`);
     });
 
+  // Admins first, then by name.
+  const order: Role[] = ['admin', 'editor', 'report'];
+  const users = [...data.users].sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role) || a.username.localeCompare(b.username));
+
   return (
-    <>
+    <SettingsPage
+      header={
+        <PageHeader
+          title="Users"
+          description="People who can sign in to this console. PodKit doesn't send email, so you share invite links yourself."
+          actions={
+            <Button variant="primary" onClick={() => setEditing('new')}>
+              Add user
+            </Button>
+          }
+        />
+      }
+    >
       {confirmEl}
-      <PageHeader
-        title="Users"
-        description="Who can sign in to this console. Invite links are copied and sent by you; PodKit doesn't send email."
-        actions={
-          <Button variant="primary" icon={UserPlus} onClick={() => setEditing('new')}>
-            Add user
-          </Button>
-        }
-      />
-      <div className="overflow-x-auto rounded-xl border border-kumo-line bg-kumo-base">
-        <Table>
-          <Table.Header>
-            <Table.Row>
-              <Table.Head>User</Table.Head>
-              <Table.Head>Role</Table.Head>
-              <Table.Head>Status</Table.Head>
-              <Table.Head>Last sign-in</Table.Head>
-              <Table.Head className="w-12">
-                <span className="sr-only">Actions</span>
-              </Table.Head>
-            </Table.Row>
-          </Table.Header>
-          <Table.Body>
-            {data.users.map((u) => {
-              const me = u.id === data.me;
-              return (
-                <Table.Row key={u.id}>
-                  <Table.Cell>
-                    <div className="min-w-48">
-                      <div className="font-medium text-kumo-default">
-                        {u.username} {me && <span className="text-xs font-normal text-kumo-subtle">(you)</span>}
-                      </div>
-                      <div className="text-sm text-kumo-subtle">{u.email}</div>
-                    </div>
-                  </Table.Cell>
-                  <Table.Cell>
-                    <Badge variant={u.role === 'admin' ? 'purple' : u.role === 'editor' ? 'blue' : 'neutral'}>{ROLE_LABEL[u.role]}</Badge>
-                  </Table.Cell>
-                  <Table.Cell>
-                    {!u.is_active ? (
-                      <Badge variant="neutral">Deactivated</Badge>
-                    ) : !u.has_password ? (
-                      <Badge variant="warning">{u.pending_link ? 'Invited' : 'No password'}</Badge>
-                    ) : u.pending_link ? (
-                      <Badge variant="info">Reset pending</Badge>
-                    ) : (
-                      <Badge variant="success">Active</Badge>
+      <ul className="divide-y divide-kumo-line rounded-xl bg-kumo-base ring ring-kumo-line">
+        {users.map((u) => {
+          const me = u.id === data.me;
+          const status = statusOf(u);
+          return (
+            <li key={u.id} className="group relative flex items-center gap-4 px-5 py-4 transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-kumo-tint sm:px-6">
+              <span
+                aria-hidden
+                className={`flex size-10 shrink-0 items-center justify-center rounded-full bg-kumo-recessed text-sm font-medium text-kumo-default ring ring-kumo-line ${u.is_active ? '' : 'opacity-50'}`}
+              >
+                {initials(u.username)}
+              </span>
+              <div className={`flex min-w-0 flex-1 flex-col gap-0.5 ${u.is_active ? '' : 'opacity-60'}`}>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <button
+                    type="button"
+                    onClick={() => setEditing(u)}
+                    className="truncate text-left font-medium text-kumo-strong after:absolute after:inset-0 after:content-[''] group-hover:underline focus-visible:outline-none"
+                  >
+                    {u.username}
+                  </button>
+                  {me && <span className="text-sm text-kumo-subtle">You</span>}
+                  {status && <Badge variant={status.variant}>{status.label}</Badge>}
+                </div>
+                <span className="truncate text-sm text-kumo-subtle">{u.email}</span>
+              </div>
+              <div className={`hidden shrink-0 flex-col items-end gap-0.5 text-right sm:flex ${u.is_active ? '' : 'opacity-60'}`}>
+                <span className="text-sm text-kumo-default">{ROLE_LABEL[u.role]}</span>
+                <span className="text-xs text-kumo-subtle" title={u.last_login_at ? formatDateTime(u.last_login_at) : undefined}>
+                  {u.last_login_at ? `Signed in ${relativeTime(u.last_login_at)}` : 'Never signed in'}
+                </span>
+              </div>
+              <div className="relative z-10 shrink-0">
+                <DropdownMenu>
+                  <DropdownMenu.Trigger
+                    render={<Button variant="ghost" shape="square" icon={<KebabHorizontalIcon size={16} />} aria-label={`More actions for ${u.username}`} title="More" />}
+                  />
+                  <DropdownMenu.Content align="end">
+                    <DropdownMenu.Item onClick={() => setEditing(u)}>Edit…</DropdownMenu.Item>
+                    {!me && u.is_active && (
+                      <DropdownMenu.Item onClick={() => newLink(u)}>{u.has_password ? 'Create password reset link' : 'Create new invite link'}</DropdownMenu.Item>
                     )}
-                  </Table.Cell>
-                  <Table.Cell className="whitespace-nowrap text-sm text-kumo-subtle" title={formatDateTime(u.last_login_at)}>
-                    {u.last_login_at ? relativeTime(u.last_login_at) : 'Never'}
-                  </Table.Cell>
-                  <Table.Cell>
-                    <DropdownMenu>
-                      <DropdownMenu.Trigger render={<Button variant="ghost" shape="square" size="sm" icon={DotsThree} aria-label={`Actions for ${u.username}`} />} />
-                      <DropdownMenu.Content>
-                        <DropdownMenu.Item icon={PencilSimple} onClick={() => setEditing(u)}>
-                          Edit
+                    {!me && <DropdownMenu.Item onClick={() => signOutEverywhere(u)}>Sign out everywhere</DropdownMenu.Item>}
+                    {!me && (
+                      <>
+                        <DropdownMenu.Separator />
+                        <DropdownMenu.Item onClick={() => toggleActive(u)}>{u.is_active ? 'Deactivate…' : 'Reactivate'}</DropdownMenu.Item>
+                        <DropdownMenu.Item variant="danger" onClick={() => remove(u)}>
+                          Delete…
                         </DropdownMenu.Item>
-                        {!me && u.is_active && (
-                          <DropdownMenu.Item icon={Key} onClick={() => newLink(u)}>
-                            {u.has_password ? 'Create password reset link' : 'Create new invite link'}
-                          </DropdownMenu.Item>
-                        )}
-                        {!me && (
-                          <DropdownMenu.Item icon={SignOut} onClick={() => signOutEverywhere(u)}>
-                            Sign out everywhere
-                          </DropdownMenu.Item>
-                        )}
-                        {!me && (
-                          <DropdownMenu.Item icon={u.is_active ? UserMinus : Plus} onClick={() => toggleActive(u)}>
-                            {u.is_active ? 'Deactivate' : 'Reactivate'}
-                          </DropdownMenu.Item>
-                        )}
-                        {!me && (
-                          <DropdownMenu.Item icon={Trash} variant="danger" onClick={() => remove(u)}>
-                            Delete
-                          </DropdownMenu.Item>
-                        )}
-                      </DropdownMenu.Content>
-                    </DropdownMenu>
-                  </Table.Cell>
-                </Table.Row>
-              );
-            })}
-          </Table.Body>
-        </Table>
-      </div>
-      <div className="mt-4 grid gap-2 text-sm text-kumo-subtle sm:grid-cols-3">
-        {(Object.keys(ROLE_HELP) as Role[]).map((r) => (
-          <p key={r}>
-            <strong className="text-kumo-default">{ROLE_LABEL[r]}:</strong> {ROLE_HELP[r]}.
-          </p>
-        ))}
-      </div>
+                      </>
+                    )}
+                  </DropdownMenu.Content>
+                </DropdownMenu>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
       {editing && (
         <UserDialog
           key={editing === 'new' ? 'new' : editing.id}
@@ -348,7 +365,6 @@ export default function Users() {
         />
       )}
       <LinkDialog link={link?.link ?? null} name={link?.name ?? ''} onClose={() => setLink(null)} />
-    </>
+    </SettingsPage>
   );
 }
-

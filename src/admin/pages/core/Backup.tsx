@@ -1,24 +1,27 @@
 import { useRef, useState } from 'react';
-import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
-import { Checkbox } from '@cloudflare/kumo/components/checkbox';
+import { DropdownMenu } from '@cloudflare/kumo/components/dropdown';
 import { Meter } from '@cloudflare/kumo/components/meter';
-import { Table } from '@cloudflare/kumo/components/table';
-import { Empty } from '@cloudflare/kumo/components/empty';
-import { Archive, ArrowCounterClockwise, DownloadSimple, Info, Trash, UploadSimple } from '@phosphor-icons/react';
+import { KebabHorizontalIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
 import { useConfirm } from '../../components/ConfirmDialog';
-import { formatBytes, formatDateTime } from '../../components/format';
+import { formatBytes, formatDateTime, relativeTime } from '../../components/format';
 import { notify } from '../../components/toast';
 import { uploadFile, type UploadProgress } from '../../components/uploader';
-import { ErrorState, Loading, PageHeader, Section } from '../../components/ui';
+import { ErrorState, Loading, PageHeader } from '../../components/ui';
+import { SettingsGroup, SettingsPage, SettingsSwitchRow } from './settings-ui';
 
 interface BackupInfo {
   key: string;
   name: string;
   size: number;
   uploaded: string;
+}
+
+/** Relative for the last two weeks, the full date after that (DESIGN.md). */
+function when(iso: string): string {
+  return Date.now() - Date.parse(iso) < 14 * 86_400_000 ? relativeTime(iso) : formatDateTime(iso);
 }
 
 export default function Backup() {
@@ -45,7 +48,7 @@ export default function Backup() {
 
   const restore = async (b: BackupInfo) => {
     const ok = await confirm({
-      title: `Restore ${b.name}?`,
+      title: `Restore the backup from ${formatDateTime(b.uploaded)}?`,
       description:
         'Every episode, setting, user and stat in PodKit is replaced with the contents of this backup. A copy of the current data is saved first, and everyone will need to sign in again. Media files are not changed.',
       confirmLabel: 'Restore backup',
@@ -66,7 +69,12 @@ export default function Backup() {
   };
 
   const remove = async (b: BackupInfo) => {
-    const ok = await confirm({ title: `Delete ${b.name}?`, description: 'This backup file is deleted permanently.', confirmLabel: 'Delete', destructive: true });
+    const ok = await confirm({
+      title: `Delete the backup from ${formatDateTime(b.uploaded)}?`,
+      description: `${b.name} is deleted permanently.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
     if (!ok) return;
     try {
       await api.del(`/api/backup?key=${encodeURIComponent(b.key)}`);
@@ -90,71 +98,116 @@ export default function Backup() {
     }
   };
 
+  const backups = data ? [...data.backups].sort((a, b) => Date.parse(b.uploaded) - Date.parse(a.uploaded)) : [];
+
   return (
-    <>
-      {confirmEl}
-      <PageHeader title="Backup" description="Snapshots of PodKit's database, stored with your media in R2." />
-      <div className="space-y-5">
-        <Banner
-          icon={<Info weight="fill" />}
-          title="What's in a backup"
-          description="Episodes, show settings, website and integration settings, users, API tokens, download stats and the activity log. Audio, artwork and transcript files are not copied: they already live safely in R2. For point-in-time recovery of the last 30 days, Cloudflare D1 Time Travel can also restore the database (wrangler d1 time-travel restore)."
-        />
-        <Section title="Create a backup">
-          <Checkbox label="Include download stats (can be large)" checked={includeDownloads} onCheckedChange={(v: boolean) => setIncludeDownloads(v)} />
-          <div className="flex flex-wrap gap-2">
-            <Button variant="primary" icon={Archive} loading={creating} onClick={create}>
+    <SettingsPage
+      header={
+        <PageHeader
+          title="Backup"
+          description="Snapshots of PodKit's database, stored in R2 alongside your media."
+          actions={
+            <Button variant="primary" size="lg" loading={creating} disabled={!!restoring} onClick={create}>
               Back up now
             </Button>
-            <input ref={input} type="file" accept=".gz,.ndjson,application/gzip" className="sr-only" aria-label="Upload a backup file" onChange={(e) => e.target.files?.[0] && uploadSnapshot(e.target.files[0])} />
-            <Button icon={UploadSimple} disabled={!!upload} onClick={() => input.current?.click()}>
-              Upload a backup file
+          }
+        />
+      }
+    >
+      {confirmEl}
+
+      <SettingsGroup title="New backups">
+        <SettingsSwitchRow
+          label="Include download stats"
+          help="Every download ever counted. Leave it on for a complete backup; turn it off for a much smaller file."
+          checked={includeDownloads}
+          onChange={setIncludeDownloads}
+        />
+      </SettingsGroup>
+
+      <SettingsGroup
+        title="Backups"
+        actions={
+          <>
+            <input
+              ref={input}
+              type="file"
+              accept=".gz,.ndjson,application/gzip"
+              className="sr-only"
+              aria-label="Upload a backup file"
+              onChange={(e) => e.target.files?.[0] && uploadSnapshot(e.target.files[0])}
+            />
+            <Button variant="secondary" disabled={!!upload || !!restoring} onClick={() => input.current?.click()}>
+              Upload a backup…
             </Button>
+          </>
+        }
+      >
+        {upload && (
+          <div className="px-5 py-4 sm:px-6">
+            <Meter label="Uploading backup" value={Math.round(upload.fraction * 100)} customValue={`${formatBytes(upload.loaded)} of ${formatBytes(upload.total)}`} />
           </div>
-          {upload && <Meter label="Uploading backup" value={Math.round(upload.fraction * 100)} customValue={`${formatBytes(upload.loaded)} of ${formatBytes(upload.total)}`} />}
-        </Section>
-        <Section title="Backups">
-          {error && <ErrorState error={error} retry={reload} />}
-          {!data && loading && <Loading />}
-          {data && !data.backups.length && <Empty size="sm" icon={<Archive size={32} />} title="No backups yet" description="Create one before big changes." />}
-          {data && !!data.backups.length && (
-            <div className="-mx-5 overflow-x-auto">
-              <Table>
-                <Table.Header>
-                  <Table.Row>
-                    <Table.Head>File</Table.Head>
-                    <Table.Head>Created</Table.Head>
-                    <Table.Head className="text-right">Size</Table.Head>
-                    <Table.Head>
-                      <span className="sr-only">Actions</span>
-                    </Table.Head>
-                  </Table.Row>
-                </Table.Header>
-                <Table.Body>
-                  {data.backups.map((b) => (
-                    <Table.Row key={b.key}>
-                      <Table.Cell className="font-mono text-xs">{b.name}</Table.Cell>
-                      <Table.Cell className="whitespace-nowrap text-sm text-kumo-subtle">{formatDateTime(b.uploaded)}</Table.Cell>
-                      <Table.Cell className="text-right text-sm tabular-nums">{formatBytes(b.size)}</Table.Cell>
-                      <Table.Cell>
-                        <div className="flex justify-end gap-1">
-                          <a href={`/api/backup/download?key=${encodeURIComponent(b.key)}`} download>
-                            <Button size="sm" variant="ghost" shape="square" icon={DownloadSimple} aria-label={`Download ${b.name}`} tabIndex={-1} />
-                          </a>
-                          <Button size="sm" variant="ghost" icon={ArrowCounterClockwise} loading={restoring === b.key} disabled={!!restoring} onClick={() => restore(b)}>
-                            Restore
-                          </Button>
-                          <Button size="sm" variant="ghost" shape="square" icon={Trash} aria-label={`Delete ${b.name}`} disabled={!!restoring} onClick={() => remove(b)} />
-                        </div>
-                      </Table.Cell>
-                    </Table.Row>
-                  ))}
-                </Table.Body>
-              </Table>
+        )}
+        {error && (
+          <div className="p-4">
+            <ErrorState error={error} retry={reload} />
+          </div>
+        )}
+        {!data && loading && (
+          <div className="px-5">
+            <Loading />
+          </div>
+        )}
+        {data && !backups.length && (
+          <div className="px-5 py-8 text-center sm:px-6">
+            <p className="text-base font-medium text-kumo-strong">No backups yet</p>
+            <p className="mt-1 text-sm text-kumo-subtle">Back up now before big changes, such as an import or a migration.</p>
+          </div>
+        )}
+        {backups.map((b) => (
+          <div key={b.key} className="flex items-center gap-4 px-5 py-4 sm:px-6">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="font-medium text-kumo-strong" title={formatDateTime(b.uploaded)}>
+                {formatDateTime(b.uploaded)}
+              </span>
+              <span className="truncate text-sm text-kumo-subtle">
+                {when(b.uploaded) !== formatDateTime(b.uploaded) && `${when(b.uploaded)} · `}
+                <span className="tabular-nums">{formatBytes(b.size)}</span>
+                {' · '}
+                <span className="font-mono text-xs">{b.name}</span>
+              </span>
             </div>
-          )}
-        </Section>
-      </div>
-    </>
+            <Button variant="secondary" loading={restoring === b.key} disabled={!!restoring} onClick={() => void restore(b)}>
+              Restore…
+            </Button>
+            <DropdownMenu>
+              <DropdownMenu.Trigger
+                render={<Button variant="ghost" shape="square" icon={<KebabHorizontalIcon size={16} />} aria-label={`More actions for ${b.name}`} title="More" disabled={!!restoring} />}
+              />
+              <DropdownMenu.Content align="end">
+                <DropdownMenu.Item onClick={() => (location.href = `/api/backup/download?key=${encodeURIComponent(b.key)}`)}>Download</DropdownMenu.Item>
+                <DropdownMenu.Separator />
+                <DropdownMenu.Item variant="danger" onClick={() => void remove(b)}>
+                  Delete…
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu>
+          </div>
+        ))}
+      </SettingsGroup>
+
+      <section aria-labelledby="backup-contents" className="flex flex-col gap-2">
+        <h2 id="backup-contents" className="text-lg font-semibold text-kumo-strong">
+          What a backup contains
+        </h2>
+        <p className="text-base text-kumo-default">
+          Episodes, show settings, website and integration settings, users, API tokens, download stats and the activity log.
+        </p>
+        <p className="text-sm text-kumo-subtle">
+          Audio, artwork and transcript files aren't copied: they already live in R2. To roll the database back to any point in the last 30 days, Cloudflare D1
+          Time Travel also works (<code className="font-mono text-xs">wrangler d1 time-travel restore</code>).
+        </p>
+      </section>
+    </SettingsPage>
   );
 }

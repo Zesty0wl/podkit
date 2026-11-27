@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Input } from '@cloudflare/kumo/components/input';
 import { Banner } from '@cloudflare/kumo/components/banner';
-import { WarningCircle } from '@phosphor-icons/react';
+import { AlertIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
 import { navigate, useParams } from '../../lib/router';
@@ -27,26 +27,29 @@ export default function SetPassword() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (info.loading) return <AuthCard title="Set your password"><Loading /></AuthCard>;
+  if (info.loading)
+    return (
+      <AuthCard title="Set your password" plain>
+        <Loading />
+      </AuthCard>
+    );
   const d = info.data;
   if (!d?.valid) {
+    const why = d?.reason === 'used' ? 'It has already been used.' : d?.reason === 'expired' ? 'It has expired.' : "It isn't a valid password link.";
     return (
-      <AuthCard title="This link doesn't work">
-        <p className="text-sm text-kumo-subtle">
-          {d?.reason === 'used' ? 'It has already been used.' : d?.reason === 'expired' ? 'It has expired.' : 'It is not a valid password link.'} Ask an
-          admin for a new one.
-        </p>
-        <Button className="mt-4" onClick={() => navigate('/admin/login')}>
+      <AuthCard title="This link doesn't work" subtitle={`${why} Ask an admin for a new one.`} plain>
+        <Button variant="secondary" size="lg" onClick={() => navigate('/admin/login')}>
           Go to sign in
         </Button>
       </AuthCard>
     );
   }
 
+  const mismatch = !!confirm && password !== confirm;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (password !== confirm) {
-      setError('The passwords don’t match');
+      setError('The passwords don’t match.');
       return;
     }
     setBusy(true);
@@ -61,18 +64,37 @@ export default function SetPassword() {
     }
   };
 
+  const invite = d.purpose === 'invite';
   return (
     <AuthCard
-      title={d.purpose === 'invite' ? `Welcome, ${d.username}` : 'Choose a new password'}
-      subtitle={d.purpose === 'invite' ? `Set a password to finish creating your account (${d.email}).` : `For ${d.email}.`}
+      title={invite ? `Welcome, ${d.username}` : 'Choose a new password'}
+      subtitle={invite ? `Choose a password to finish setting up your account.` : `For ${d.email}.`}
+      footer={invite ? `You'll sign in with ${d.email}.` : 'Setting a new password signs you out on your other devices.'}
     >
-      <form onSubmit={submit} className="space-y-4">
-        {error && <Banner variant="error" icon={<WarningCircle weight="fill" />} description={error} />}
+      <form onSubmit={submit} className="flex flex-col gap-5">
+        {error && <Banner variant="error" icon={<AlertIcon size={16} />} description={error} />}
         <input type="text" autoComplete="username" value={d.email} readOnly hidden />
-        <Input label="New password" type="password" autoComplete="new-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} description="At least 10 characters." />
-        <Input label="Confirm password" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-        <Button type="submit" variant="primary" className="w-full justify-center" loading={busy} disabled={password.length < 10 || !confirm}>
-          Set password and sign in
+        <Input
+          label="New password"
+          size="lg"
+          type="password"
+          autoComplete="new-password"
+          autoFocus
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          description="At least 10 characters."
+        />
+        <Input
+          label="Confirm password"
+          size="lg"
+          type="password"
+          autoComplete="new-password"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          error={mismatch ? 'The passwords don’t match.' : undefined}
+        />
+        <Button type="submit" variant="primary" size="lg" className="mt-1 w-full justify-center" loading={busy} disabled={password.length < 10 || !confirm || mismatch}>
+          {invite ? 'Set password and sign in' : 'Change password and sign in'}
         </Button>
       </form>
     </AuthCard>
