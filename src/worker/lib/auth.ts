@@ -1,0 +1,129 @@
+/**
+ * Authentication: cookie sessions for the admin console, bearer API tokens for MCP/automation.
+ * Roles: admin (everything) > editor (episodes, social, AI) > report (read-only stats).
+ */
+import type { Context, MiddlewareHandler } from 'hono';
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import type { AppEnv, SessionUser } from '../types';
+import { first, run } from './db';
+import { randomToken, sha256Hex } from './crypto';
+import { nowIso, toIso } from './time';
+import { clientIp, forbidden } from './http';
+import { HTTPException } from 'hono/http-exception';
+
+export type Role = 'admin' | 'editor' | 'report';
+const RANK: Record<Role, number> = { report: 1, editor: 2, admin: 3 };
+
+export const SESSION_COOKIE = 'pk_session';
+const SESSION_DAYS = 30;
+
+export function roleAtLeast(role: Role, needed: Role): boolean {
+  return RANK[role] >= RANK[needed];
+}
+
+export async function createSession(c: Context<AppEnv>, userId: number): Promise<void> {
+  const token = randomToken(32);
+  const expires = new Date(Date.now() + SESSION_DAYS * 86400_000);
+  await run(
+    c.env.DB,
+    'INSERT INTO sessions (id, user_id, expires_at, last_seen_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?)',
+    await sha256Hex(token),
+    userId,
+    toIso(expires),
+    nowIso(),
+    clientIp(c.req.raw),
+    c.req.header('User-Agent') ?? '',
+  );
+  await run(c.env.DB, 'UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), userId);
+  setCookie(c, SESSION_COOKIE, token, {
+    path: '/',
+    httpOnly: true,
+    secure: new URL(c.req.url).protocol === 'https:',
+    sameSite: 'Lax',
+    expires,
+  });
+}
+
+export async function destroySession(c: Context<AppEnv>): Promise<void> {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (token) await run(c.env.DB, 'DELETE FROM sessions WHERE id = ?', await sha256Hex(token));
+  deleteCookie(c, SESSION_COOKIE, { path: '/' });
+}
+
+/** Revoke every session (and optionally API tokens) for a user, e.g. after a password change. */
+export async function revokeUserSessions(db: D1Database, userId: number): Promise<void> {
+  await run(db, 'DELETE FROM sessions WHERE user_id = ?', userId);
+}
+
+type UserRow = SessionUser & { is_active: number };
+
+/** Populates c.var.user from the session cookie or an Authorization: Bearer pk_… token. */
+export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
+  c.set('user', null);
+  c.set('readOnly', false);
+  c.set('authMethod', null);
+
+  const auth = c.req.header('Authorization');
+  if (auth?.startsWith('Bearer ')) {
+    const raw = auth.slice(7).trim();
+    const row = await first<UserRow & { token_id: number; read_only: number }>(
+      c.env.DB,
+      `SELECT u.id, u.username, u.email, u.role, u.is_active, t.id AS token_id, t.read_only
+         FROM api_tokens t JOIN users u ON u.id = t.user_id
+        WHERE t.token_hash = ? AND t.revoked = 0`,
+      await sha256Hex(raw),
+    );
+    if (row && row.is_active) {
+      c.set('user', { id: row.id, username: row.username, email: row.email, role: row.role });
+      c.set('readOnly', !!row.read_only);
+      c.set('authMethod', 'token');
+      c.executionCtx.waitUntil(run(c.env.DB, 'UPDATE api_tokens SET last_used_at = ? WHERE id = ?', nowIso(), row.token_id));
+    }
+    return next();
+  }
+
+  const token = getCookie(c, SESSION_COOKIE);
+  if (token) {
+    const id = await sha256Hex(token);
+    const row = await first<UserRow & { expires_at: string; last_seen_at: string | null }>(
+      c.env.DB,
+      `SELECT u.id, u.username, u.email, u.role, u.is_active, s.expires_at, s.last_seen_at
+         FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.id = ?`,
+      id,
+    );
+    if (row && row.is_active && row.expires_at > nowIso()) {
+      c.set('user', { id: row.id, username: row.username, email: row.email, role: row.role });
+      c.set('authMethod', 'session');
+      // Touch at most hourly to keep writes low.
+      if (!row.last_seen_at || Date.parse(row.last_seen_at) < Date.now() - 3600_000) {
+        c.executionCtx.waitUntil(run(c.env.DB, 'UPDATE sessions SET last_seen_at = ? WHERE id = ?', nowIso(), id));
+      }
+    }
+  }
+  return next();
+};
+
+/** Require a signed-in user with at least `role`. Write methods are refused for read-only tokens. */
+export function requireRole(role: Role): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const user = c.var.user;
+    if (!user) throw new HTTPException(401, { message: 'Sign in required' });
+    if (!roleAtLeast(user.role, role)) forbidden(`Requires ${role} role`);
+    if (c.var.readOnly && c.req.method !== 'GET' && c.req.method !== 'HEAD') forbidden('This API token is read-only');
+    return next();
+  };
+}
+
+/** CSRF defence for cookie-authenticated writes: require same-origin Origin/Sec-Fetch-Site. */
+export const sameOrigin: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const m = c.req.method;
+  if (m !== 'GET' && m !== 'HEAD' && m !== 'OPTIONS' && c.var.authMethod !== 'token') {
+    const site = c.req.header('Sec-Fetch-Site');
+    const origin = c.req.header('Origin');
+    const self = new URL(c.req.url).origin;
+    const ok = site ? site === 'same-origin' || site === 'none' : origin ? origin === self : false;
+    if (!ok) forbidden('Cross-site request refused');
+  }
+  return next();
+};

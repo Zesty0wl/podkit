@@ -1,0 +1,76 @@
+/**
+ * PodKit Worker entry point.
+ *
+ * Public:  /, /podcast, /episode/:slug, /embed/:slug, /oembed, /feed.xml, /media/*, /cdn/*, /yt-privacy
+ * Admin:   /admin/* (React console, static) backed by /api/*
+ * Agents:  /mcp (Model Context Protocol, bearer tokens)
+ */
+import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import type { AppEnv } from './types';
+import { loadUser, sameOrigin } from './lib/auth';
+import { feedRoutes } from './feed/routes';
+import { mediaRoutes } from './media/routes';
+import { siteRoutes } from './site/routes';
+import { apiRoutes } from './api';
+import { mcpRoutes } from './mcp/routes';
+import { oauthRoutes } from './integrations/youtube/oauth';
+import { runScheduled } from './jobs/cron';
+
+export { JobWorkflow } from './jobs/workflow';
+
+const app = new Hono<AppEnv>();
+
+app.onError((err, c) => {
+  if (err instanceof HTTPException) {
+    const status = err.status;
+    if (c.req.path.startsWith('/api/') || c.req.path === '/mcp') {
+      return c.json({ error: err.message || 'Error' }, status);
+    }
+    return err.getResponse();
+  }
+  console.error(JSON.stringify({ source: 'worker', message: 'unhandled error', path: c.req.path, error: String(err), stack: (err as Error).stack }));
+  if (c.req.path.startsWith('/api/')) return c.json({ error: 'Internal error' }, 500);
+  return c.text('Something went wrong.', 500);
+});
+
+app.get('/health', (c) => c.json({ ok: true }));
+
+// Listener-facing routes: no auth, no cookies read.
+app.route('/', feedRoutes);
+app.route('/', mediaRoutes);
+
+// Everything below may need the signed-in user.
+app.use('/api/*', loadUser, sameOrigin);
+app.use('/mcp', loadUser);
+app.use('/admin/*', loadUser);
+
+app.route('/api', apiRoutes);
+app.route('/', mcpRoutes);
+// Kept at its Docker-era path so existing Google OAuth clients keep working.
+app.route('/', oauthRoutes);
+
+// Admin console (single-page app). Client-side routes all load the same shell.
+async function adminShell(c: import('hono').Context<AppEnv>) {
+  const res = await c.env.ASSETS.fetch(new URL('/admin/index.html', c.req.url));
+  const headers = new Headers(res.headers);
+  headers.set('Cache-Control', 'no-store');
+  headers.set('X-Frame-Options', 'DENY');
+  headers.set('Referrer-Policy', 'same-origin');
+  return new Response(res.body, { status: res.status, headers });
+}
+app.get('/admin', adminShell);
+app.get('/admin/*', adminShell);
+app.get('/login', (c) => c.redirect('/admin/login'));
+app.get('/setup', (c) => c.redirect('/admin/setup'));
+app.get('/setup/*', (c) => c.redirect('/admin/setup'));
+
+// Public website last: it owns "/" and the catch-all 404 page.
+app.route('/', siteRoutes);
+
+export default {
+  fetch: app.fetch,
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(runScheduled(controller, env, ctx));
+  },
+} satisfies ExportedHandler<Env>;
