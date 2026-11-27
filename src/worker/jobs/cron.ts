@@ -5,6 +5,7 @@ import { runDueSocialPosts } from '../integrations/social/cron';
 import { youtubeCron } from '../integrations/youtube/cron';
 import { transcriptCron } from '../integrations/assemblyai/cron';
 import { podcastIndexCron } from '../integrations/podcastindex/cron';
+import { pruneDownloadNoise } from '../stats/counting';
 
 type Task = { name: string; run: (env: Env, now: Date) => Promise<unknown> };
 
@@ -27,6 +28,8 @@ async function housekeeping(env: Env): Promise<void> {
     env.DB.prepare(`DELETE FROM events WHERE ts < strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 days')`),
     env.DB.prepare(`DELETE FROM jobs WHERE updated_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-30 days') AND status IN ('done','error','cancelled')`),
   ]);
+  // Uncounted rows (bots, probes, excluded IPs) are kept 30 days for the pipeline view.
+  await pruneDownloadNoise(env.DB);
   // Abandon multipart uploads older than a day.
   const stale = await env.DB.prepare(`SELECT id, r2_key, r2_upload_id FROM uploads WHERE created_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day')`).all<{ id: string; r2_key: string; r2_upload_id: string }>();
   for (const u of stale.results) {

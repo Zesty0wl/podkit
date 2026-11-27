@@ -27,12 +27,13 @@ export function dayLong(d: string | null | undefined): string {
   return parseDay(d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
-/** "27 Nov 2026, 14:05" for a UTC ISO timestamp, in the show's timezone. */
+/** "27 Nov, 14:05" (year added when not this year) for a UTC ISO timestamp, in the show's timezone. */
 export function dateTime(iso: string | null | undefined, timeZone?: string): string {
   if (!iso) return '–';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '–';
-  return d.toLocaleString('en-GB', { timeZone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const thisYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleString('en-GB', { timeZone, day: 'numeric', month: 'short', year: thisYear ? undefined : 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 /** "14:05:09" in the show's timezone. */

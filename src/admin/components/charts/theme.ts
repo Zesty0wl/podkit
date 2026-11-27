@@ -47,7 +47,7 @@ export function platformColor(key: string, dark = false): string {
 export function chartColors(dark = false) {
   return {
     accent: dark ? '#4290F0' : '#086FFF',
-    accentSoft: dark ? 'rgba(66,144,240,0.35)' : 'rgba(8,111,255,0.22)',
+    accentSoft: dark ? 'rgba(66,144,240,0.5)' : 'rgba(8,111,255,0.3)',
     compare: dark ? '#9CA3AF' : '#6B7280',
     band: dark ? 'rgba(156,163,175,0.18)' : 'rgba(107,114,128,0.14)',
     marker: dark ? '#E5E7EB' : '#2B2C31',
