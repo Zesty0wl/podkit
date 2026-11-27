@@ -399,3 +399,16 @@ describe('sitemap and robots', () => {
     expect(robots).toContain('Disallow: /admin');
   });
 });
+
+describe('legacy redirects', () => {
+  it('redirects configured old paths and leaves others as 404', async () => {
+    await env.DB.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('legacy_redirects', ?)`)
+      .bind(JSON.stringify({ '/@oldshow/feed.xml': 'https://podcast.example.com/feed.xml', '/evil': '//evil.example' }))
+      .run();
+    const r = await exports.default.fetch('https://podkit.test/@oldshow/feed.xml', { redirect: 'manual' });
+    expect(r.status).toBe(301);
+    expect(r.headers.get('Location')).toBe('https://podcast.example.com/feed.xml');
+    const bad = await exports.default.fetch('https://podkit.test/evil', { redirect: 'manual' });
+    expect(bad.status).toBe(404);
+  });
+});

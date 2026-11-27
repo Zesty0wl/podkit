@@ -6,6 +6,7 @@
  *   /podcast*  /episode/*  /embed/*  /oembed  /feed.xml  /media/*  /cdn/*  /static/*
  * `/`, `/robots.txt` and `/sitemap.xml` are served too, for shows on their own host name.
  */
+import { getSetting } from '../lib/settings';
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../types';
 import {
@@ -468,11 +469,25 @@ async function notFound(c: C, what: 'page' | 'episode', embed = false): Promise<
   return render(c, NotFoundPage({ site, head, recent, what }), { site, status: 404, embed });
 }
 
+/**
+ * Old URLs that should keep working, e.g. a previous host's feed path. Settings key
+ * `legacy_redirects` = {"/old/path": "https://new/url" | "/new/path"}. Only consulted for paths
+ * that would otherwise be a 404, so it costs nothing on normal requests.
+ */
+async function legacyRedirect(db: D1Database, path: string): Promise<string | null> {
+  const map = await getSetting<Record<string, unknown>>(db, 'legacy_redirects', {});
+  const to = map[path];
+  if (typeof to !== 'string') return null;
+  return /^https:\/\/[^\s]+$/i.test(to) || /^\/(?![\/\\])\S*$/.test(to) ? to : null;
+}
+
 siteRoutes.all('*', async (c) => {
   const path = c.req.path;
   if (path.startsWith('/api/') || path === '/mcp') return c.json({ error: 'Not found' }, 404);
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return c.text('Method not allowed', 405);
   // Unknown static files: a plain response, not a themed page.
   if (path.startsWith('/static/') || path.startsWith('/assets/')) return c.text('Not found', 404);
+  const moved = await legacyRedirect(c.env.DB, path);
+  if (moved) return c.redirect(moved, 301);
   return notFound(c, path.startsWith('/episode/') || path.startsWith('/embed/') ? 'episode' : 'page');
 });
