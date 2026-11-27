@@ -5,7 +5,7 @@ import { zenJob } from '../integrations/zen/jobs';
 import { fetchAudioJob } from '../api/jobs';
 import { importFeedJob } from '../api/import-feed';
 import { youtubeSyncJob } from '../integrations/youtube/jobs';
-import { socialPublishJob } from '../integrations/social/jobs';
+import { socialPublishJob, socialGenerateJob } from '../integrations/social/jobs';
 
 export const JOB_HANDLERS: Record<string, JobHandler> = {
   transcribe: transcribeJob,
@@ -14,4 +14,5 @@ export const JOB_HANDLERS: Record<string, JobHandler> = {
   import_feed: importFeedJob,
   youtube_sync: youtubeSyncJob,
   social_publish: socialPublishJob,
+  social_generate: socialGenerateJob,
 };
