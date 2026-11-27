@@ -152,8 +152,8 @@ def make_sqlite(path, schema):
 def make_duckdb(path):
     import duckdb
     con = duckdb.connect(path)
-    con.execute("CREATE SEQUENCE downloads_id_seq START 1")
-    con.execute("""CREATE TABLE downloads (id INTEGER PRIMARY KEY DEFAULT nextval('downloads_id_seq'), timestamp TIMESTAMP NOT NULL,
+    # Like the live PodKit stats DB: no id column (the exporter uses DuckDB's rowid).
+    con.execute("""CREATE TABLE downloads (timestamp TIMESTAMP NOT NULL,
         date DATE NOT NULL, hour INTEGER NOT NULL, filename VARCHAR NOT NULL, episode_slug VARCHAR, ip_address VARCHAR NOT NULL,
         country_code VARCHAR(2), country_name VARCHAR, city VARCHAR, user_agent VARCHAR NOT NULL, referrer VARCHAR, platform VARCHAR,
         device_type VARCHAR, bytes_start BIGINT NOT NULL, bytes_end BIGINT NOT NULL, bytes_total BIGINT NOT NULL,

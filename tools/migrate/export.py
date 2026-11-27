@@ -625,6 +625,20 @@ DUCK_COLUMNS = ('id', 'timestamp', 'date', 'hour', 'filename', 'episode_slug', '
                 'is_unique_download', 'is_complete_download', 'is_metadata_request')
 
 
+def id_expr(cols):
+    """The row id: the `id` column where the table has one, otherwise DuckDB's built-in rowid. The
+    live PodKit `downloads` table has no id column; it is append-only, so rowid keeps rows in insert
+    order and stays stable between a full export and a later --since export."""
+    return '"id"' if 'id' in cols else '(rowid + 1)'  # rowid starts at 0; ids start at 1
+
+
+def duck_select(cols):
+    return ', '.join(
+        (f'{id_expr(cols)} AS "id"' if c == 'id' else f'"{c}"') if (c in cols or c == 'id') else f'NULL AS "{c}"'
+        for c in DUCK_COLUMNS
+    )
+
+
 def open_duckdb(path, attempts=30):
     import duckdb
     last = None
@@ -656,16 +670,17 @@ def download_rows(con, cols, zone, index, since_local, stats):
     """Media (non-YouTube) rows in id order, converted to the new schema. Local -> UTC with DST
     disambiguation: rows are appended in time order, so inside the repeated autumn hour a jump
     backwards means the clocks have gone back."""
-    sel = ', '.join(f'"{c}"' if c in cols else f'NULL AS "{c}"' for c in DUCK_COLUMNS)
+    idx = id_expr(cols)
+    sel = duck_select(cols)
     where = "platform IS DISTINCT FROM 'youtube'"
     params = []
     if since_local is not None:
-        r = con.execute(f'SELECT MIN(id) FROM downloads WHERE {where} AND timestamp >= ?', [since_local]).fetchone()
+        r = con.execute(f'SELECT MIN({idx}) FROM downloads WHERE {where} AND timestamp >= ?', [since_local]).fetchone()
         if r[0] is None:
             return
-        where += ' AND id >= ?'
+        where += f' AND {idx} >= ?'
         params.append(r[0])
-    cur = con.execute(f'SELECT {sel} FROM downloads WHERE {where} ORDER BY id', params)
+    cur = con.execute(f'SELECT {sel} FROM downloads WHERE {where} ORDER BY {idx}', params)
     fold_state = {}
     while True:
         batch = cur.fetchmany(10000)
@@ -697,13 +712,13 @@ def youtube_rows(con, cols, zone, index, youtube_from, stats):
     the YouTube (Pacific) day and the time of day is synthetic, so date/hour are kept as they are."""
     if 'platform' not in cols:
         return
-    sel = ', '.join(f'"{c}"' if c in cols else f'NULL AS "{c}"' for c in DUCK_COLUMNS)
+    sel = duck_select(cols)
     where = "platform = 'youtube'"
     params = []
     if youtube_from is not None:
         where += ' AND date >= CAST(? AS DATE)'
         params.append(youtube_from)
-    cur = con.execute(f'SELECT {sel} FROM downloads WHERE {where} ORDER BY id', params)
+    cur = con.execute(f'SELECT {sel} FROM downloads WHERE {where} ORDER BY {id_expr(cols)}', params)
     while True:
         batch = cur.fetchmany(10000)
         if not batch:

@@ -576,7 +576,8 @@ export async function importDownloads(env: Env, rows: Row[]): Promise<ImportResu
 
 export async function downloadsWatermark(db: D1Database): Promise<number> {
   const doc = await getSetting<{ watermark?: number }>(db, DOWNLOADS_WATERMARK_KEY, {});
-  return typeof doc.watermark === 'number' ? doc.watermark : 0;
+  // -1 so a legitimate id of 0 is never mistaken for "already imported".
+  return typeof doc.watermark === 'number' ? doc.watermark : -1;
 }
 
 /** Remove imported YouTube view rows before (re-)sending them: all of them, or from a date on. */
