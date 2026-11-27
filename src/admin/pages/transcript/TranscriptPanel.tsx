@@ -1,13 +1,13 @@
 /** Transcript tools for one episode, embedded in the episode editor (AssemblyAI jobs, speaker names, VTT upload/edit). */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Badge } from '@cloudflare/kumo/components/badge';
 import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Input } from '@cloudflare/kumo/components/input';
-import { LayerCard } from '@cloudflare/kumo/components/layer-card';
+import { DropdownMenu } from '@cloudflare/kumo/components/dropdown';
 import { Loader } from '@cloudflare/kumo/components/loader';
 import { Select } from '@cloudflare/kumo/components/select';
-import { ArrowsLeftRight, DownloadSimple, MagnifyingGlass, Microphone, Plus, Trash, UploadSimple, Warning, X } from '@phosphor-icons/react';
+import { AlertIcon, KebabHorizontalIcon, SearchIcon, XIcon } from '../../components/icons';
+import { InputGroup } from '@cloudflare/kumo/components/input-group';
 import { api } from '../../lib/api';
 import { useApi, useJob } from '../../lib/hooks';
 import { useConfirm } from '../../components/ConfirmDialog';
@@ -42,26 +42,52 @@ interface Content {
 
 function SpeakerNames({ names, setNames }: { names: string[]; setNames: (n: string[]) => void }) {
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-sm text-kumo-subtle">
-        Name the speakers in the order they first speak (A, B, C…). The number of names tells AssemblyAI how many voices to expect; leave them empty to let it decide.
+    <fieldset className="flex flex-col gap-3">
+      <legend className="mb-1 text-base font-medium text-kumo-default">Speakers</legend>
+      <p className="-mt-1 text-sm text-kumo-subtle">
+        Name them in the order they first speak. The number of names tells AssemblyAI how many voices to expect; leave them empty to let it decide.
       </p>
-      {names.map((n, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <span className="w-6 text-sm font-medium text-kumo-subtle">{String.fromCharCode(65 + i)}</span>
-          <Input aria-label={`Speaker ${String.fromCharCode(65 + i)}`} placeholder="Name" className="w-64" value={n} onChange={(e) => setNames(names.map((x, k) => (k === i ? e.target.value : x)))} />
-          <Button size="sm" variant="ghost" shape="square" aria-label="Remove speaker" icon={<X />} onClick={() => setNames(names.filter((_, k) => k !== i))} />
-        </div>
-      ))}
+      <ul className="flex flex-col gap-2">
+        {names.map((n, i) => (
+          <li key={i} className="flex items-center gap-3">
+            <span className="w-5 text-sm font-medium text-kumo-subtle tabular-nums">{String.fromCharCode(65 + i)}</span>
+            <Input
+              aria-label={`Speaker ${String.fromCharCode(65 + i)}`}
+              placeholder="Name (optional)"
+              className="w-full sm:w-72"
+              value={n}
+              onChange={(e) => setNames(names.map((x, k) => (k === i ? e.target.value : x)))}
+            />
+            <Button
+              variant="ghost"
+              shape="square"
+              aria-label={`Remove speaker ${String.fromCharCode(65 + i)}`}
+              title="Remove"
+              icon={<XIcon size={16} />}
+              onClick={() => setNames(names.filter((_, k) => k !== i))}
+            />
+          </li>
+        ))}
+      </ul>
       {names.length < 10 && (
         <div>
-          <Button size="sm" variant="secondary" icon={<Plus />} onClick={() => setNames([...names, ''])}>
+          <Button variant="secondary" onClick={() => setNames([...names, ''])}>
             Add speaker
           </Button>
         </div>
       )}
-    </div>
+    </fieldset>
   );
+}
+
+/** Save the episode's VTT file (an <a download> click, as the menu can't hold a link). */
+function downloadVtt(episodeId: number) {
+  const a = document.createElement('a');
+  a.href = `/api/transcripts/${episodeId}/vtt`;
+  a.download = '';
+  document.body.append(a);
+  a.click();
+  a.remove();
 }
 
 function Highlight({ text, q }: { text: string; q: string }) {
@@ -96,16 +122,27 @@ function TranscriptViewer({ episodeId, version }: { episodeId: number; version: 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
-        <Input aria-label="Search the transcript" placeholder="Search the transcript" className="w-72" value={q} onChange={(e) => setQ(e.target.value)} />
+        <InputGroup className="w-full sm:w-72">
+          <InputGroup.Addon>
+            <SearchIcon size={16} className="text-kumo-subtle" />
+          </InputGroup.Addon>
+          <InputGroup.Input
+            type="search"
+            aria-label="Search the transcript"
+            placeholder="Search the transcript"
+            value={q}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQ(e.target.value)}
+          />
+        </InputGroup>
         <span className="text-sm text-kumo-subtle">
           {q.trim() ? `${shown.length} matching turn${shown.length === 1 ? '' : 's'}` : `${data.segments.length} turns, ${data.cue_count} cues`}
         </span>
       </div>
-      <div className="max-h-[32rem] overflow-y-auto rounded-lg border border-kumo-line">
+      <div className="max-h-[32rem] overflow-y-auto rounded-lg bg-kumo-recessed ring ring-kumo-line">
         {shown.map((s, i) => (
-          <div key={i} className="flex gap-3 border-b border-kumo-hairline px-3 py-2 text-sm last:border-b-0">
-            <span className="w-16 shrink-0 font-mono text-xs text-kumo-subtle tabular-nums">{s.start_label}</span>
-            <div>
+          <div key={i} className="flex gap-4 border-b border-kumo-line px-4 py-3 text-base leading-relaxed last:border-b-0">
+            <span className="w-16 shrink-0 pt-0.5 text-sm text-kumo-subtle tabular-nums">{s.start_label}</span>
+            <div className="min-w-0 text-kumo-default">
               {s.speaker && (
                 <span className="mr-2 font-semibold text-kumo-strong">
                   <Highlight text={s.speaker} q={q.trim()} />
@@ -195,150 +232,181 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
   const running = !!activeJob && (!job || job.status === 'queued' || job.status === 'running');
   const failed = data?.status === 'error' || (job && job.status === 'error');
 
+  const statusLine = data?.has_transcript
+    ? [
+        data.speakers.utterance_count ? `${data.speakers.utterance_count.toLocaleString('en-GB')} cues` : 'Transcript stored',
+        data.speakers.speech_model,
+        data.last?.completed_at && data.last.status === 'completed' ? `transcribed ${formatDateTime(data.last.completed_at)}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+
   return (
-    <LayerCard>
+    <div className="flex flex-col gap-5">
       {confirmEl}
-      <LayerCard.Secondary className="flex flex-wrap items-center justify-between gap-2">
-        <span className="flex items-center gap-2 font-medium">
-          <Microphone size={18} /> Transcript
-        </span>
-        {data?.has_transcript ? <Badge variant="success">Available</Badge> : running ? <Badge variant="info">Transcribing</Badge> : <Badge variant="neutral">None</Badge>}
-      </LayerCard.Secondary>
-      <LayerCard.Primary className="flex flex-col gap-4">
-        {loading && !data && <Loader />}
-        {error && <Banner variant="error" title="Couldn't load the transcript status" description={error.message} />}
-        {msg && <p className={`text-sm ${msg.ok ? 'text-kumo-success' : 'text-kumo-danger'}`}>{msg.text}</p>}
+      {loading && !data && <Loader />}
+      {error && <Banner variant="error" title="Couldn't load the transcript status" description={error.message} />}
+      {msg && (
+        <p role="status" className={`text-sm ${msg.ok ? 'text-kumo-success' : 'text-kumo-danger'}`}>
+          {msg.text}
+        </p>
+      )}
 
-        {data && running && (
-          <div className="flex flex-col gap-3">
-            <JobProgress job={job} label="Transcribing with AssemblyAI" startedAt={data.last ? Date.parse(data.last.created_at) : null} />
-            <div>
-              <Button size="sm" variant="secondary-destructive" loading={busy === 'cancel'} onClick={() => void cancel()}>
-                Cancel transcription
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {data && !running && failed && (
-          <Banner
-            variant="error"
-            icon={<Warning weight="fill" />}
-            title="The last transcription failed"
-            description={job?.error || data.job?.error || data.last?.error || 'No details were recorded.'}
-          />
-        )}
-
-        {data && !running && (!data.has_transcript || retranscribe) && (
-          <div className="flex flex-col gap-3">
-            {!data.configured ? (
-              <Banner variant="alert" title="AssemblyAI isn't set up" description="An admin can add an AssemblyAI API key in AI & transcription settings." />
-            ) : !data.has_audio ? (
-              <p className="text-sm text-kumo-subtle">Upload the episode's audio first, then transcribe it here.</p>
-            ) : (
-              <>
-                <SpeakerNames names={names} setNames={setNames} />
-                <div className="flex gap-2">
-                  <Button variant="primary" loading={busy === 'start'} onClick={() => void start()}>
-                    {data.has_transcript ? 'Transcribe again' : 'Transcribe with AssemblyAI'}
-                  </Button>
-                  {retranscribe && (
-                    <Button variant="ghost" onClick={() => setRetranscribe(false)}>
-                      Keep the current transcript
-                    </Button>
-                  )}
-                </div>
-                {data.has_transcript && <p className="text-xs text-kumo-subtle">The new transcript replaces the current one when it's ready.</p>}
-              </>
-            )}
-          </div>
-        )}
-
-        {data?.has_transcript && (
-          <div className="flex flex-col gap-4">
-            <p className="text-sm text-kumo-subtle">
-              {data.speakers.utterance_count ? `${data.speakers.utterance_count.toLocaleString('en-GB')} cues` : 'Transcript stored'}
-              {data.speakers.speech_model ? ` · ${data.speakers.speech_model}` : ''}
-              {data.last?.completed_at && data.last.status === 'completed' ? ` · transcribed ${formatDateTime(data.last.completed_at)}` : ''}
-              {data.transcript_key ? ` · ${data.transcript_key}` : ''}
-            </p>
-
-            {letters.length > 0 && (
-              <div className="flex flex-col gap-2">
-                <h4 className="text-sm font-medium">Speaker names</h4>
-                {letters.map((l) => (
-                  <div key={l} className="flex items-center gap-2">
-                    <span className="w-6 text-sm font-medium text-kumo-subtle">{l}</span>
-                    <Input aria-label={`Name for speaker ${l}`} className="w-64" value={mapping[l] ?? ''} onChange={(e) => setMapping({ ...mapping, [l]: e.target.value })} />
-                  </div>
-                ))}
-                <div>
-                  <Button size="sm" variant="secondary" loading={busy === 'names'} onClick={() => void saveNames()}>
-                    Save names
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {letters.length >= 2 && (
-              <div className="flex flex-col gap-2">
-                <h4 className="text-sm font-medium">Swap speakers</h4>
-                <p className="text-xs text-kumo-subtle">If the voices are right but the names are the wrong way round, swap the names of two speakers throughout.</p>
-                <div className="flex flex-wrap items-end gap-2">
-                  <Select aria-label="First speaker" className="w-48" value={swap.from} onValueChange={(v) => setSwap({ ...swap, from: String(v ?? 'A') })} items={Object.fromEntries(letters.map((l) => [l, `${l}: ${data.speakers.mapping?.[l] ?? ''}`]))} />
-                  <ArrowsLeftRight className="mb-2" />
-                  <Select aria-label="Second speaker" className="w-48" value={swap.to} onValueChange={(v) => setSwap({ ...swap, to: String(v ?? 'B') })} items={Object.fromEntries(letters.map((l) => [l, `${l}: ${data.speakers.mapping?.[l] ?? ''}`]))} />
-                  <Button size="sm" variant="secondary" loading={busy === 'swap'} disabled={swap.from === swap.to} onClick={() => void doSwap()}>
-                    Swap
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" icon={<MagnifyingGlass />} onClick={() => setViewing(!viewing)}>
-                {viewing ? 'Hide transcript' : 'View and search'}
-              </Button>
-              <a href={`/api/transcripts/${episodeId}/vtt`} download>
-                <Button size="sm" variant="secondary" icon={<DownloadSimple />}>
-                  Download VTT
-                </Button>
-              </a>
-              <Button size="sm" variant="secondary" icon={<UploadSimple />} loading={busy === 'upload'} onClick={() => fileRef.current?.click()}>
-                Replace with a VTT file
-              </Button>
-              {data.configured && data.has_audio && !retranscribe && !running && (
-                <Button size="sm" variant="secondary" icon={<Microphone />} onClick={() => setRetranscribe(true)}>
-                  Transcribe again
-                </Button>
-              )}
-              <Button size="sm" variant="secondary-destructive" icon={<Trash />} loading={busy === 'delete'} onClick={remove}>
-                Delete
-              </Button>
-            </div>
-            {viewing && <TranscriptViewer episodeId={episodeId} version={version} />}
-          </div>
-        )}
-
-        {data && !data.has_transcript && !running && (
-          <div>
-            <Button size="sm" variant="ghost" icon={<UploadSimple />} loading={busy === 'upload'} onClick={() => fileRef.current?.click()}>
-              Or upload a VTT file
+      {data && running && (
+        <div className="flex flex-col gap-3 rounded-lg bg-kumo-recessed p-4">
+          <JobProgress job={job} label="Transcribing with AssemblyAI" startedAt={data.last ? Date.parse(data.last.created_at) : null} />
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-kumo-subtle">This usually takes a few minutes. You can leave this page.</p>
+            <Button variant="secondary-destructive" loading={busy === 'cancel'} onClick={() => void cancel()}>
+              Cancel transcription
             </Button>
           </div>
-        )}
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".vtt,text/vtt"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) upload(f);
-          }}
+        </div>
+      )}
+
+      {data && !running && failed && (
+        <Banner
+          variant="error"
+          icon={<AlertIcon size={16} />}
+          title="The last transcription failed"
+          description={job?.error || data.job?.error || data.last?.error || 'No details were recorded.'}
         />
-      </LayerCard.Primary>
-    </LayerCard>
+      )}
+
+      {data?.has_transcript && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-base font-medium text-kumo-strong">Transcript ready</p>
+            <p className="truncate text-sm text-kumo-subtle" title={data.transcript_key ?? undefined}>
+              {statusLine}
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={() => setViewing(!viewing)} aria-expanded={viewing}>
+              {viewing ? 'Hide transcript' : 'View transcript'}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenu.Trigger
+                render={<Button variant="ghost" shape="square" aria-label="More transcript actions" title="More" icon={<KebabHorizontalIcon size={16} />} />}
+              />
+              <DropdownMenu.Content>
+                <DropdownMenu.Item onClick={() => downloadVtt(episodeId)}>Download VTT file</DropdownMenu.Item>
+                <DropdownMenu.Item onClick={() => fileRef.current?.click()}>Replace with a VTT file…</DropdownMenu.Item>
+                {data.configured && data.has_audio && !retranscribe && !running && (
+                  <DropdownMenu.Item onClick={() => setRetranscribe(true)}>Transcribe again…</DropdownMenu.Item>
+                )}
+                <DropdownMenu.Separator />
+                <DropdownMenu.Item variant="danger" onClick={() => void remove()}>
+                  Delete transcript…
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu>
+          </div>
+        </div>
+      )}
+
+      {data && !running && (!data.has_transcript || retranscribe) && (
+        <div className={`flex flex-col gap-4 ${data.has_transcript ? 'rounded-lg bg-kumo-recessed p-4' : ''}`}>
+          {!data.configured ? (
+            <div className="flex flex-col gap-3">
+              <p className="text-base text-kumo-default">No transcript yet.</p>
+              <p className="text-sm text-kumo-subtle">
+                Upload a VTT file, or ask an admin to add an AssemblyAI key in AI and transcription settings to transcribe automatically.
+              </p>
+            </div>
+          ) : !data.has_audio ? (
+            <p className="text-base text-kumo-subtle">Add the episode’s audio first, then transcribe it here, or upload a VTT file.</p>
+          ) : (
+            <>
+              <SpeakerNames names={names} setNames={setNames} />
+              {data.has_transcript && <p className="text-sm text-kumo-subtle">The new transcript replaces the current one when it’s ready.</p>}
+            </>
+          )}
+          <div className="flex flex-wrap items-center gap-2 border-t border-kumo-line pt-4">
+            {data.configured && data.has_audio && (
+              <Button variant="primary" loading={busy === 'start'} onClick={() => void start()}>
+                {data.has_transcript ? 'Transcribe again' : 'Transcribe with AssemblyAI'}
+              </Button>
+            )}
+            {retranscribe ? (
+              <Button variant="ghost" onClick={() => setRetranscribe(false)}>
+                Keep the current transcript
+              </Button>
+            ) : (
+              <Button variant="secondary" loading={busy === 'upload'} onClick={() => fileRef.current?.click()}>
+                Upload a VTT file
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {data?.has_transcript && !retranscribe && letters.length > 0 && (
+        <div className="flex flex-col gap-3 border-t border-kumo-line pt-5">
+          <div>
+            <h3 className="text-base font-medium text-kumo-default">Speaker names</h3>
+            <p className="text-sm text-kumo-subtle">Shown in the transcript in podcast apps.</p>
+          </div>
+          <ul className="flex flex-col gap-2">
+            {letters.map((l) => (
+              <li key={l} className="flex items-center gap-3">
+                <span className="w-5 text-sm font-medium text-kumo-subtle">{l}</span>
+                <Input aria-label={`Name for speaker ${l}`} className="w-full sm:w-72" value={mapping[l] ?? ''} onChange={(e) => setMapping({ ...mapping, [l]: e.target.value })} />
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
+            <Button
+              variant="secondary"
+              loading={busy === 'names'}
+              disabled={JSON.stringify(mapping) === JSON.stringify(data.speakers.mapping ?? {})}
+              onClick={() => void saveNames()}
+            >
+              Save names
+            </Button>
+          </div>
+          {letters.length >= 2 && (
+            <div className="mt-2 flex flex-col gap-2">
+              <p className="text-sm text-kumo-subtle">Voices right but names the wrong way round? Swap two speakers throughout.</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  aria-label="First speaker"
+                  className="w-44"
+                  value={swap.from}
+                  onValueChange={(v) => setSwap({ ...swap, from: String(v ?? 'A') })}
+                  items={Object.fromEntries(letters.map((l) => [l, `${l}: ${data.speakers.mapping?.[l] ?? ''}`]))}
+                />
+                <span className="text-sm text-kumo-subtle">and</span>
+                <Select
+                  aria-label="Second speaker"
+                  className="w-44"
+                  value={swap.to}
+                  onValueChange={(v) => setSwap({ ...swap, to: String(v ?? 'B') })}
+                  items={Object.fromEntries(letters.map((l) => [l, `${l}: ${data.speakers.mapping?.[l] ?? ''}`]))}
+                />
+                <Button variant="secondary" loading={busy === 'swap'} disabled={swap.from === swap.to} onClick={() => void doSwap()}>
+                  Swap
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {data?.has_transcript && viewing && <TranscriptViewer episodeId={episodeId} version={version} />}
+
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".vtt,text/vtt"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) upload(f);
+        }}
+      />
+    </div>
   );
 }

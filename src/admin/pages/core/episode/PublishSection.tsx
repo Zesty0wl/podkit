@@ -2,10 +2,10 @@
 import { useState } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Banner } from '@cloudflare/kumo/components/banner';
+import { Input } from '@cloudflare/kumo/components/input';
 import { Tabs } from '@cloudflare/kumo/components/tabs';
-import { CalendarBlank, Info } from '@phosphor-icons/react';
+import { AlertIcon } from '../../../components/icons';
 import { formatDateTime } from '../../../components/format';
-import { FieldLabel } from '../../../components/ui';
 import type { AdminEpisode } from './types';
 
 type Choice = 'draft' | 'now' | 'schedule' | 'archived';
@@ -13,7 +13,7 @@ type Choice = 'draft' | 'now' | 'schedule' | 'archived';
 function initialChoice(e: AdminEpisode): Choice {
   if (e.status === 'archived') return 'archived';
   if (e.status === 'scheduled' && !e.is_live) return 'schedule';
-  if (e.status === 'draft') return 'draft';
+  // A draft is here to be published: offer that first.
   return 'now';
 }
 
@@ -23,12 +23,20 @@ function nextMorning(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T09:00`;
 }
 
+const HELP: Record<Choice, string> = {
+  draft: 'Only people signed in to PodKit can see it.',
+  now: 'It appears in the feed and on the website straight away.',
+  schedule: 'It goes live automatically at the time you choose.',
+  archived: 'It is hidden from the feed and the website, but nothing is deleted.',
+};
+
 export function PublishSection({
   episode,
   timezone,
   saving,
   readOnly,
   audioPending,
+  unsaved,
   onApply,
 }: {
   episode: AdminEpisode;
@@ -36,96 +44,124 @@ export function PublishSection({
   saving: boolean;
   readOnly: boolean;
   audioPending: boolean;
+  /** Other edits are waiting to be saved; they are saved with this action. */
+  unsaved?: boolean;
   onApply: (patch: { status: string; published_at_local?: string }) => void;
 }) {
   const [choice, setChoice] = useState<Choice>(initialChoice(episode));
-  const [when, setWhen] = useState(episode.status === 'scheduled' && episode.published_local ? episode.published_local : nextMorning());
-  const noAudio = !episode.audio_key;
   const live = episode.is_live;
+  const [when, setWhen] = useState(episode.status === 'scheduled' && !live && episode.published_local ? episode.published_local : nextMorning());
+  const [pubDate, setPubDate] = useState(episode.published_local ?? '');
+  const noAudio = !episode.audio_key;
 
-  let summary: string;
-  if (episode.status === 'archived') summary = 'Archived: hidden from the feed and the website.';
-  else if (live) summary = `Published ${formatDateTime(episode.published_at, timezone)}.`;
-  else if (episode.status === 'scheduled') summary = `Scheduled for ${formatDateTime(episode.published_at, timezone)} (${timezone}).`;
-  else if (episode.meta.publish_after_audio) summary = 'Draft: it will go live as soon as the audio download finishes.';
-  else summary = 'Draft: only people signed in to PodKit can see it.';
+  let status: string;
+  let detail = '';
+  if (episode.status === 'archived') {
+    status = 'Archived';
+    detail = 'Hidden from the feed and the website.';
+  } else if (live) {
+    status = `Published ${formatDateTime(episode.published_at, timezone)}`;
+    detail = 'In the feed and on the website.';
+  } else if (episode.status === 'scheduled') {
+    status = `Scheduled for ${formatDateTime(episode.published_at, timezone)}`;
+    detail = `Goes live automatically (${timezone}).`;
+  } else if (episode.meta.publish_after_audio) {
+    status = 'Draft, publishing when the audio arrives';
+    detail = 'It goes live as soon as the audio download finishes.';
+  } else {
+    status = 'Draft';
+    detail = 'Only people signed in to PodKit can see it.';
+  }
+
+  const dateChanged = live && !!episode.published_local && !!pubDate && pubDate !== episode.published_local;
+  const needsAudio = (choice === 'now' || choice === 'schedule') && noAudio && !audioPending;
+
+  const label =
+    choice === 'draft'
+      ? episode.status === 'draft'
+        ? 'Keep as draft'
+        : 'Move to drafts'
+      : choice === 'archived'
+        ? episode.status === 'archived'
+          ? 'Keep archived'
+          : 'Archive episode'
+        : choice === 'schedule'
+          ? episode.status === 'scheduled' && !live
+            ? 'Update schedule'
+            : 'Schedule episode'
+          : live
+            ? 'Save date'
+            : noAudio && audioPending
+              ? 'Publish when the audio arrives'
+              : 'Publish now';
+
+  // Nothing would change: the current state is selected and no date was edited.
+  const same =
+    (choice === 'draft' && episode.status === 'draft' && !unsaved) ||
+    (choice === 'archived' && episode.status === 'archived' && !unsaved) ||
+    (choice === 'now' && live && !dateChanged && !unsaved) ||
+    (choice === 'schedule' && episode.status === 'scheduled' && !live && when === episode.published_local && !unsaved);
 
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-kumo-default">{summary}</p>
-      {noAudio && !audioPending && <Banner variant="alert" icon={<Info weight="fill" />} description="Add the audio before publishing or scheduling." />}
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-0.5">
+        <p className="text-base font-medium text-kumo-strong">{status}</p>
+        <p className="text-sm text-kumo-subtle">{detail}</p>
+      </div>
+      {noAudio && !audioPending && (
+        <Banner variant="alert" icon={<AlertIcon size={16} />} description="Add the audio before you publish or schedule this episode." />
+      )}
       {!readOnly && (
-        <>
-          <Tabs
-            variant="segmented"
-            value={choice}
-            onValueChange={(v) => setChoice(v as Choice)}
-            tabs={[
-              { value: 'draft', label: 'Draft' },
-              { value: 'now', label: live ? 'Published' : 'Publish now' },
-              { value: 'schedule', label: 'Schedule' },
-              { value: 'archived', label: 'Archive' },
-            ]}
-          />
+        <div className="flex flex-col gap-4 border-t border-kumo-line pt-5">
+          <div className="-mx-1 flex overflow-x-auto px-1 py-0.5">
+            <Tabs
+              variant="segmented"
+              value={choice}
+              onValueChange={(v) => setChoice(v as Choice)}
+              tabs={[
+                { value: 'draft', label: 'Draft' },
+                { value: 'now', label: live ? 'Published' : 'Publish now' },
+                { value: 'schedule', label: 'Schedule' },
+                { value: 'archived', label: 'Archive' },
+              ]}
+            />
+          </div>
+          <p className="text-sm text-kumo-subtle">{HELP[choice]}</p>
           {choice === 'schedule' && (
             <div className="max-w-xs">
-              <FieldLabel htmlFor="publish-at" hint={`(${timezone})`}>
-                Publish at
-              </FieldLabel>
-              <input
-                id="publish-at"
-                type="datetime-local"
-                value={when}
-                onChange={(e) => setWhen(e.target.value)}
-                className="h-9 w-full rounded-lg border border-kumo-line bg-kumo-base px-2 text-sm text-kumo-default focus:outline-none focus-visible:ring-2 focus-visible:ring-kumo-focus"
-              />
+              <Input label={`Publish at (${timezone})`} type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
             </div>
           )}
           {choice === 'now' && live && (
             <div className="max-w-xs">
-              <FieldLabel htmlFor="published-at" hint={`(${timezone})`}>
-                Publish date
-              </FieldLabel>
-              <input
-                id="published-at"
+              <Input
+                label={`Publish date (${timezone})`}
                 type="datetime-local"
-                value={when === nextMorning() && episode.published_local ? episode.published_local : when}
-                onChange={(e) => setWhen(e.target.value)}
-                className="h-9 w-full rounded-lg border border-kumo-line bg-kumo-base px-2 text-sm text-kumo-default focus:outline-none focus-visible:ring-2 focus-visible:ring-kumo-focus"
+                value={pubDate}
+                onChange={(e) => setPubDate(e.target.value)}
+                description="Changing the date of a published episode reorders the feed."
               />
-              <p className="mt-1 text-xs text-kumo-subtle">Changing the date of a published episode reorders the feed.</p>
             </div>
           )}
-          <div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
             <Button
               variant="primary"
-              icon={choice === 'schedule' ? CalendarBlank : undefined}
+              size="lg"
               loading={saving}
-              disabled={(choice === 'now' || choice === 'schedule') && noAudio && !audioPending}
+              disabled={needsAudio || same}
               onClick={() => {
                 if (choice === 'draft') onApply({ status: 'draft' });
                 else if (choice === 'archived') onApply({ status: 'archived' });
                 else if (choice === 'schedule') onApply({ status: 'scheduled', published_at_local: when });
-                else if (live && episode.published_local && when !== nextMorning() && when !== episode.published_local) onApply({ status: 'published', published_at_local: when });
+                else if (dateChanged) onApply({ status: 'published', published_at_local: pubDate });
                 else onApply({ status: 'published' });
               }}
             >
-              {choice === 'draft'
-                ? episode.status === 'draft'
-                  ? 'Save as draft'
-                  : 'Unpublish (move to drafts)'
-                : choice === 'archived'
-                  ? 'Archive episode'
-                  : choice === 'schedule'
-                    ? 'Schedule episode'
-                    : live
-                      ? 'Save'
-                      : noAudio && audioPending
-                        ? 'Publish when the audio arrives'
-                        : 'Publish now'}
+              {label}
             </Button>
+            {unsaved && <span className="text-sm text-kumo-subtle">Your other unsaved changes are saved at the same time.</span>}
           </div>
-        </>
+        </div>
       )}
     </div>
   );

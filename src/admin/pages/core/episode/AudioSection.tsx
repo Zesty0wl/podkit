@@ -1,10 +1,8 @@
 /** Episode audio: resumable upload with progress, or download from a URL in the background. */
-import { useRef, useState } from 'react';
+import { useRef, useState, type DragEvent } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Input } from '@cloudflare/kumo/components/input';
 import { Meter } from '@cloudflare/kumo/components/meter';
-import { Banner } from '@cloudflare/kumo/components/banner';
-import { Link as LinkIcon, Trash, UploadSimple, X } from '@phosphor-icons/react';
 import { api } from '../../../lib/api';
 import { audioDuration, cancelUpload, canResume, uploadFile, type UploadProgress } from '../../../components/uploader';
 import { formatBytes, formatDuration } from '../../../components/format';
@@ -103,118 +101,163 @@ export function AudioSection({
   };
 
   const uploading = !!progress;
+  const [dragging, setDragging] = useState(false);
+  const canUpload = !readOnly && !uploading && !jobId;
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f && canUpload) void start(f);
+  };
+  const dragProps = canUpload
+    ? {
+        onDragOver: (e: DragEvent) => {
+          e.preventDefault();
+          setDragging(true);
+        },
+        onDragLeave: () => setDragging(false),
+        onDrop,
+      }
+    : {};
+  const format = episode.audio_mime_type === 'audio/x-m4a' ? 'M4A' : 'MP3';
+
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col gap-5">
+      <input
+        ref={input}
+        type="file"
+        accept="audio/mpeg,audio/mp3,audio/x-m4a,audio/mp4,.mp3,.m4a"
+        className="sr-only"
+        tabIndex={-1}
+        aria-label="Choose audio file"
+        onChange={(e) => e.target.files?.[0] && start(e.target.files[0])}
+      />
+
       {episode.audio_url ? (
-        <div className="space-y-2 rounded-lg border border-kumo-line p-4">
+        <div
+          {...dragProps}
+          className={`flex flex-col gap-3 rounded-lg transition-shadow ${dragging ? 'ring-2 ring-kumo-brand ring-offset-4 ring-offset-kumo-base' : ''}`}
+        >
           {/* ?preview=1: the team listening here isn't counted as a download. */}
           <audio controls preload="none" src={previewUrl(episode.audio_url)} className="w-full" />
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-kumo-subtle">
-            <span className="truncate">{episode.audio_key?.split('/').pop()}</span>
-            <span>{formatBytes(episode.audio_size)}</span>
-            <span>{formatDuration(episode.duration_seconds)}</span>
-            <span>{episode.audio_mime_type === 'audio/x-m4a' ? 'M4A' : 'MP3'}</span>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="truncate text-base text-kumo-default" title={episode.audio_key ?? undefined}>
+                {episode.audio_key?.split('/').pop()}
+              </p>
+              <p className="text-sm text-kumo-subtle tabular-nums">
+                {formatDuration(episode.duration_seconds)} · {formatBytes(episode.audio_size)} · {format}
+              </p>
+            </div>
+            {!readOnly && !uploading && (
+              <div className="flex shrink-0 flex-wrap gap-2">
+                {episode.audio_url && !episode.is_live && episode.status !== 'scheduled' && (
+                  <Button variant="secondary-destructive" onClick={removeAudio}>
+                    Remove
+                  </Button>
+                )}
+                <Button variant="secondary" onClick={() => input.current?.click()} disabled={!!jobId}>
+                  Replace audio
+                </Button>
+              </div>
+            )}
           </div>
         </div>
+      ) : readOnly ? (
+        <p className="text-base text-kumo-subtle">This episode has no audio yet.</p>
       ) : (
-        <Banner variant="secondary" description="This episode has no audio yet. Upload an MP3 or M4A, or download it from a link." />
+        !uploading && (
+          <div
+            {...dragProps}
+            className={`flex flex-col items-center gap-3 rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors ${
+              dragging ? 'border-kumo-brand bg-kumo-tint' : 'border-kumo-line bg-kumo-recessed'
+            }`}
+          >
+            <p className="text-base font-medium text-kumo-strong">Drop an MP3 or M4A file here</p>
+            <p className="text-sm text-kumo-subtle">Large files upload in pieces and carry on if the connection drops.</p>
+            <Button variant="primary" size="lg" className="mt-1" onClick={() => input.current?.click()} disabled={!!jobId}>
+              Choose a file
+            </Button>
+          </div>
+        )
+      )}
+
+      {uploading && progress && (
+        <div className="flex items-end gap-3 rounded-lg bg-kumo-recessed p-4" aria-live="polite">
+          <div className="min-w-0 flex-1">
+            <Meter
+              label={`Uploading ${file?.name ?? ''}`}
+              value={Math.round(progress.fraction * 100)}
+              customValue={`${formatBytes(progress.loaded)} of ${formatBytes(progress.total)}${progress.rate ? ` · ${formatBytes(progress.rate)}/s · ${eta(progress)}` : ''}`}
+            />
+          </div>
+          <Button variant="secondary" onClick={() => abort.current?.abort()}>
+            Pause
+          </Button>
+        </div>
+      )}
+      {error && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p role="alert" className="text-sm text-kumo-danger">
+            {error}
+          </p>
+          {file && canResume({ file, purpose: 'audio', episodeId: episode.id }) && (
+            <div className="flex shrink-0 gap-2">
+              <Button
+                variant="ghost"
+                onClick={async () => {
+                  await cancelUpload({ file, purpose: 'audio', episodeId: episode.id });
+                  setError(null);
+                  setFile(null);
+                }}
+              >
+                Discard
+              </Button>
+              <Button variant="primary" onClick={() => start(file)}>
+                Resume
+              </Button>
+            </div>
+          )}
+        </div>
       )}
 
       {!readOnly && (
-        <>
-          <div className="space-y-3">
-            <input
-              ref={input}
-              type="file"
-              accept="audio/mpeg,audio/mp3,audio/x-m4a,audio/mp4,.mp3,.m4a"
-              className="sr-only"
-              aria-label="Choose audio file"
-              onChange={(e) => e.target.files?.[0] && start(e.target.files[0])}
+        <div className="border-t border-kumo-line pt-5">
+          {jobId ? (
+            <JobProgress
+              jobId={jobId}
+              label="Downloading audio"
+              cancellable
+              onDone={(j) => {
+                setJobId(null);
+                if (j.status === 'done') notify.success('Audio downloaded');
+                reload();
+              }}
             />
-            {!uploading && (
-              <div className="flex flex-wrap gap-2">
-                <Button variant={episode.audio_url ? 'secondary' : 'primary'} icon={UploadSimple} onClick={() => input.current?.click()} disabled={!!jobId}>
-                  {episode.audio_url ? 'Replace audio' : 'Upload audio'}
-                </Button>
-                {episode.audio_url && !episode.is_live && episode.status !== 'scheduled' && (
-                  <Button variant="secondary-destructive" icon={Trash} onClick={removeAudio}>
-                    Remove audio
-                  </Button>
-                )}
+          ) : (
+            <form
+              className="flex flex-col gap-2 sm:flex-row sm:items-end"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (/^https?:\/\/\S+$/.test(url.trim()) && !uploading) void fetchUrl();
+              }}
+            >
+              <div className="min-w-0 flex-1">
+                <Input
+                  label={episode.audio_url ? 'Replace from a link' : 'Or fetch it from a link'}
+                  placeholder="https://example.com/episode.mp3"
+                  type="url"
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  disabled={uploading}
+                />
               </div>
-            )}
-            {uploading && progress && (
-              <div className="flex items-end gap-3" aria-live="polite">
-                <div className="min-w-0 flex-1">
-                  <Meter
-                    label={`Uploading ${file?.name ?? ''}`}
-                    value={Math.round(progress.fraction * 100)}
-                    customValue={`${formatBytes(progress.loaded)} of ${formatBytes(progress.total)}${progress.rate ? ` · ${formatBytes(progress.rate)}/s · ${eta(progress)}` : ''}`}
-                  />
-                </div>
-                <Button size="sm" variant="secondary" icon={X} onClick={() => abort.current?.abort()}>
-                  Pause
-                </Button>
-              </div>
-            )}
-            {error && (
-              <div className="flex flex-wrap items-center gap-2">
-                <p role="alert" className="text-sm text-kumo-danger">
-                  {error}
-                </p>
-                {file && canResume({ file, purpose: 'audio', episodeId: episode.id }) && (
-                  <>
-                    <Button size="sm" onClick={() => start(file)}>
-                      Resume
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={async () => {
-                        await cancelUpload({ file, purpose: 'audio', episodeId: episode.id });
-                        setError(null);
-                        setFile(null);
-                      }}
-                    >
-                      Discard
-                    </Button>
-                  </>
-                )}
-              </div>
-            )}
-            <p className="text-xs text-kumo-subtle">MP3 or M4A. Big files upload in 16 MB pieces and can resume if the connection drops.</p>
-          </div>
-
-          <div className="border-t border-kumo-line pt-4">
-            {jobId ? (
-              <JobProgress
-                jobId={jobId}
-                label="Downloading audio"
-                cancellable
-                onDone={(j) => {
-                  setJobId(null);
-                  if (j.status === 'done') notify.success('Audio downloaded');
-                  reload();
-                }}
-              />
-            ) : (
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                <div className="min-w-0 flex-1">
-                  <Input
-                    label="Or download from a link"
-                    placeholder="https://example.com/episode.mp3"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                    disabled={uploading}
-                  />
-                </div>
-                <Button icon={LinkIcon} loading={busy} disabled={!/^https?:\/\/\S+$/.test(url.trim()) || uploading} onClick={fetchUrl}>
-                  Download
-                </Button>
-              </div>
-            )}
-          </div>
-        </>
+              <Button type="submit" variant="secondary" loading={busy} disabled={!/^https?:\/\/\S+$/.test(url.trim()) || uploading}>
+                Fetch audio
+              </Button>
+            </form>
+          )}
+        </div>
       )}
     </div>
   );

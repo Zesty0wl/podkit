@@ -4,7 +4,7 @@ import { Button } from '@cloudflare/kumo/components/button';
 import { Dialog } from '@cloudflare/kumo/components/dialog';
 import { Input } from '@cloudflare/kumo/components/input';
 import { Loader } from '@cloudflare/kumo/components/loader';
-import { MagnifyingGlass, X } from '@phosphor-icons/react';
+import { XIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { errorMessage } from '../../components/format';
 
@@ -119,14 +119,14 @@ export default function VaultArtPicker({ episodeId, query, onPicked }: VaultArtP
 
   return (
     <>
-      <Button size="sm" variant="secondary" icon={MagnifyingGlass} onClick={openPicker}>
+      <Button variant="secondary" onClick={openPicker}>
         Find album art
       </Button>
       <Dialog.Root open={open} onOpenChange={(o: boolean) => setOpen(o)}>
         <Dialog size="lg" className="flex max-h-[85vh] flex-col p-6">
           <div className="mb-4 flex items-start justify-between gap-4">
-            <Dialog.Title className="text-lg font-semibold">Riffology Vault album art</Dialog.Title>
-            <Dialog.Close render={(props) => <Button {...props} variant="ghost" shape="square" icon={<X />} aria-label="Close" />} />
+            <Dialog.Title className="text-lg font-semibold text-kumo-strong">Album art from the Riffology Vault</Dialog.Title>
+            <Dialog.Close render={(props) => <Button {...props} variant="ghost" shape="square" icon={<XIcon size={16} />} aria-label="Close" />} />
           </div>
           <form
             onSubmit={(e) => {
@@ -150,11 +150,11 @@ export default function VaultArtPicker({ episodeId, query, onPicked }: VaultArtP
                   type="button"
                   disabled={!!picking}
                   onClick={() => void choose(hit)}
-                  className={`w-full rounded-lg border-2 border-transparent p-1 text-left hover:border-kumo-brand focus-visible:border-kumo-brand focus-visible:outline-none disabled:cursor-wait ${picking === hit.mbid ? 'opacity-50' : ''}`}
+                  className={`w-full rounded-lg p-1.5 text-left transition-colors hover:bg-kumo-tint focus-visible:ring-2 focus-visible:ring-kumo-brand focus-visible:outline-none disabled:cursor-wait ${picking === hit.mbid ? 'opacity-50' : ''}`}
                   aria-label={`Use the cover of ${hit.title} by ${hit.artist}`}
                 >
-                  <img src={hit.thumb} alt="" loading="lazy" className="aspect-square w-full rounded-md bg-kumo-tint object-cover" />
-                  <span className="mt-1.5 block text-sm font-semibold leading-tight text-kumo-default">{hit.title}</span>
+                  <img src={hit.thumb} alt="" loading="lazy" className="aspect-square w-full rounded-md bg-kumo-tint object-cover ring ring-kumo-hairline" />
+                  <span className="mt-2 block text-sm leading-tight font-medium text-kumo-strong">{hit.title}</span>
                   <span className="block text-xs text-kumo-subtle">{[hit.artist, hit.year].filter(Boolean).join(' · ')}</span>
                 </button>
               </li>

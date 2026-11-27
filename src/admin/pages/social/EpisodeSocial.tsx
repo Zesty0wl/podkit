@@ -3,15 +3,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge } from '@cloudflare/kumo/components/badge';
 import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
-import { Checkbox } from '@cloudflare/kumo/components/checkbox';
 import { Input, InputArea } from '@cloudflare/kumo/components/input';
 import { Meter } from '@cloudflare/kumo/components/meter';
-import { Radio } from '@cloudflare/kumo/components/radio';
-import { Table } from '@cloudflare/kumo/components/table';
-import { ArrowClockwise, ArrowSquareOut, PaperPlaneTilt, Warning } from '@phosphor-icons/react';
+import { Switch } from '@cloudflare/kumo/components/switch';
+import { Tabs } from '@cloudflare/kumo/components/tabs';
+import { AlertIcon, LinkExternalIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
-import { Link, useParams } from '../../lib/router';
+import { Link, navigate, useParams } from '../../lib/router';
 import { can, useSession } from '../../lib/session';
 import { ErrorState, Loading, PageHeader, Section } from '../../components/ui';
 import { errorMessage, formatDateTime } from '../../components/format';
@@ -104,21 +103,21 @@ function PostPreview({ platform, name, handle, avatar, artwork, text, reply, sho
 }) {
   const shown = text.trim();
   return (
-    <div className="rounded-xl border border-kumo-line bg-kumo-elevated p-3 text-sm" aria-label={`${platform.name} preview`}>
+    <div className="rounded-lg bg-kumo-recessed p-4 text-sm" aria-label={`${platform.name} preview`}>
       <div className="flex gap-3">
         <div className="size-10 shrink-0 overflow-hidden rounded-full bg-kumo-tint">{avatar && <img src={avatar} alt="" className="size-full object-cover" />}</div>
         <div className="min-w-0 flex-1">
           <div className="truncate">
-            <span className="font-semibold text-kumo-default">{name}</span>
+            <span className="font-semibold text-kumo-strong">{name}</span>
             {handle && <span className="ml-1 text-kumo-subtle">{handle.startsWith('@') ? handle : `@${handle}`}</span>}
             <span className="text-kumo-subtle"> · now</span>
           </div>
-          <p className="mt-0.5 whitespace-pre-wrap break-words text-kumo-default">{shown || <em className="text-kumo-subtle">Your post appears here.</em>}</p>
-          {showArtwork && artwork && <img src={artwork} alt="" className="mt-2 max-h-64 w-full rounded-lg border border-kumo-line object-cover" />}
+          <p className="mt-0.5 break-words whitespace-pre-wrap text-kumo-default">{shown || <span className="text-kumo-subtle">Your post appears here.</span>}</p>
+          {showArtwork && artwork && <img src={artwork} alt="" className="mt-3 aspect-square w-full max-w-64 rounded-lg object-cover ring ring-kumo-line" />}
           {reply !== undefined && (
             <div className="mt-3 flex gap-2 border-t border-kumo-line pt-3">
               <div className="size-6 shrink-0 overflow-hidden rounded-full bg-kumo-tint">{avatar && <img src={avatar} alt="" className="size-full object-cover" />}</div>
-              <p className="min-w-0 whitespace-pre-wrap break-words text-kumo-default">{reply.trim() || <em className="text-kumo-subtle">First reply</em>}</p>
+              <p className="min-w-0 break-words whitespace-pre-wrap text-kumo-default">{reply.trim() || <span className="text-kumo-subtle">First reply</span>}</p>
             </div>
           )}
         </div>
@@ -291,20 +290,29 @@ export default function EpisodeSocial() {
   if (loading && !data) return <Loading />;
   if (error || !data) return <ErrorState error={error} retry={reload} />;
   const ep = data.episode;
-  const backLink = <Link href={`/admin/episodes/${ep.id}`} className="text-kumo-link hover:underline">← Back to the episode</Link>;
+  const tz = data.podcast.timezone;
+  const backLink = (
+    <Link href={`/admin/episodes/${ep.id}?step=publish`} className="text-kumo-subtle hover:text-kumo-default hover:underline">
+      ← {ep.title}
+    </Link>
+  );
+  const chosen = data.platforms.filter((p) => selected[p.id]);
+  const anyOver = chosen.some((p) => effectiveCount(p.id, texts[p.id] ?? '') > p.limit);
+  const anyGenerating = Object.values(generating).some(Boolean);
+  const statusWord = ep.live ? 'Published' : ep.status === 'scheduled' ? 'Scheduled' : ep.status[0].toUpperCase() + ep.status.slice(1);
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="flex flex-col gap-8 [&>header]:mb-0">
       {confirmEl}
       <PageHeader
         title="Social posts"
         back={backLink}
         description={
-          <span className="flex flex-wrap items-center gap-2">
-            <span>{ep.title}</span>
-            <Badge variant={ep.live ? 'success' : ep.status === 'scheduled' ? 'warning' : 'neutral'}>{ep.live ? 'Live' : ep.status === 'scheduled' ? 'Scheduled' : ep.status[0].toUpperCase() + ep.status.slice(1)}</Badge>
-            <a href={data.episode_link} target="_blank" rel="noreferrer" className="text-kumo-link hover:underline">
-              {data.episode_link}
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <Badge variant={ep.live ? 'success' : ep.status === 'scheduled' ? 'info' : 'neutral'}>{statusWord}</Badge>
+            <a href={data.episode_link} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-kumo-link hover:underline">
+              <span className="truncate">{data.episode_link.replace(/^https?:\/\//, '')}</span>
+              <LinkExternalIcon size={14} className="shrink-0" />
             </a>
           </span>
         }
@@ -312,8 +320,7 @@ export default function EpisodeSocial() {
           data.platforms.length > 0 && (
             <Button
               variant="secondary"
-              icon={ArrowClockwise}
-              disabled={Object.values(generating).some(Boolean)}
+              disabled={anyGenerating}
               onClick={async () => {
                 if (await ask({ title: 'Regenerate every draft?', description: 'Each platform draft is replaced by one newly generated, fact-checked shared draft.', confirmLabel: 'Regenerate all' })) {
                   void generate(data.platforms.map((p) => p.id), false);
@@ -327,111 +334,144 @@ export default function EpisodeSocial() {
       />
 
       {!data.platforms.length ? (
-        <Banner
-          variant="default"
-          title={data.configured ? 'No social platforms are enabled' : 'No social platforms are set up yet'}
-          description={
-            can(session.user, 'admin') ? (
-              <>
-                Connect Omnipost and choose accounts in <Link href="/admin/social" className="underline">Social media settings</Link>.
-              </>
-            ) : (
-              'Ask an administrator to set up Omnipost in Social media settings.'
-            )
-          }
-        />
-      ) : (
-        <div className="grid gap-6 lg:grid-cols-3">
-          <div className="space-y-6 lg:col-span-2">
-            {!ep.live && (
-              <Banner
-                variant="alert"
-                icon={<Warning />}
-                title={`This episode is ${ep.status === 'scheduled' ? 'scheduled, not yet live' : `a ${ep.status}`}`}
-                description="Scheduled posts wait until the episode is live. Posting now would share a link that isn't live yet."
-              />
+        <Section>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-base font-medium text-kumo-strong">{data.configured ? 'No social accounts are switched on' : 'Social posting isn’t set up yet'}</p>
+              <p className="text-sm text-kumo-subtle">
+                {can(session.user, 'admin')
+                  ? 'Connect Omnipost and choose accounts, and drafts for each one will appear here.'
+                  : 'Ask an admin to connect Omnipost in Social media settings.'}
+              </p>
+            </div>
+            {can(session.user, 'admin') && (
+              <Button variant="secondary" className="shrink-0" onClick={() => navigate('/admin/social')}>
+                Open social media settings
+              </Button>
             )}
-            {data.platforms.map((p) => {
-              const text = texts[p.id] ?? '';
-              const count = effectiveCount(p.id, text);
-              const over = count > p.limit;
-              const w = warnings[p.id];
-              return (
-                <Section
-                  key={p.id}
-                  title={<Checkbox label={p.name} checked={!!selected[p.id]} onCheckedChange={(v: boolean) => setSelected({ ...selected, [p.id]: !!v })} />}
-                  actions={
-                    <Button size="sm" variant="secondary" icon={ArrowClockwise} loading={!!generating[p.id]} onClick={() => void generate([p.id], false)}>
-                      Regenerate
-                    </Button>
-                  }
-                >
-                  <InputArea
-                    label={`${p.name} post`}
-                    value={text}
-                    rows={5}
-                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setTexts({ ...texts, [p.id]: e.target.value })}
-                    placeholder={generating[p.id] ? 'Writing a draft…' : 'Write your post, or regenerate a draft'}
-                    variant={over ? 'error' : 'default'}
-                  />
-                  <div className="flex justify-between gap-3 text-xs" aria-live="polite">
-                    <span className={over || w?.tone === 'error' ? 'text-kumo-danger' : 'text-kumo-warning'}>
-                      {over ? `Over the ${p.limit.toLocaleString('en-GB')} character limit` : w?.text}
-                    </span>
-                    <span className={over ? 'text-kumo-danger' : 'text-kumo-subtle'}>
-                      {count.toLocaleString('en-GB')} / {p.limit.toLocaleString('en-GB')}
-                    </span>
-                  </div>
-                  {p.id === 'bluesky' && (
-                    <InputArea
-                      label="First reply (carries the episode link)"
-                      value={comment}
-                      rows={2}
-                      maxLength={300}
-                      onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setComment(e.target.value)}
-                    />
-                  )}
-                  <PostPreview
-                    platform={p}
-                    name={data.podcast.title}
-                    handle={p.handle}
-                    avatar={data.podcast.artwork_url}
-                    artwork={ep.artwork_url}
-                    text={text}
-                    reply={p.id === 'bluesky' ? comment : undefined}
-                    showArtwork={includeArtwork}
-                  />
-                </Section>
-              );
-            })}
+          </div>
+        </Section>
+      ) : (
+        <>
+          {!ep.live && (
+            <Banner
+              variant="alert"
+              icon={<AlertIcon size={16} />}
+              title={ep.status === 'scheduled' ? 'This episode isn’t live yet' : `This episode is ${ep.status === 'archived' ? 'archived' : 'a draft'}`}
+              description="Scheduled posts wait until the episode is live. Posting now would share a link that doesn’t work yet."
+            />
+          )}
 
-            <Section title="Publish">
-              <Radio.Group legend="When" orientation="horizontal" value={mode} onValueChange={(v: unknown) => setMode(v === 'schedule' ? 'schedule' : 'now')}>
-                <Radio.Item label="Post now" value="now" />
-                <Radio.Item label="Schedule" value="schedule" />
-              </Radio.Group>
-              {mode === 'schedule' && (
-                <Input
-                  label={`Post at (${data.podcast.timezone})`}
-                  type="datetime-local"
-                  value={when}
-                  onChange={(e) => setWhen(e.target.value)}
-                  description={`Default slot: ${formatDateTime(data.default_slot.utc, data.podcast.timezone)}`}
+          <Section
+            title="Posts"
+            description="One fact-checked AI draft is adapted for each network. Regenerate refreshes just that one; Bluesky carries the link in the first reply."
+          >
+            <ul className="flex flex-col divide-y divide-kumo-line">
+              {data.platforms.map((p) => {
+                const text = texts[p.id] ?? '';
+                const count = effectiveCount(p.id, text);
+                const over = count > p.limit;
+                const w = warnings[p.id];
+                const on = !!selected[p.id];
+                return (
+                  <li key={p.id} className="flex flex-col gap-4 py-6 first:pt-0 last:pb-0">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <Switch
+                        label={<span className="text-base font-medium text-kumo-strong">{p.name}</span>}
+                        checked={on}
+                        onCheckedChange={(v: boolean) => setSelected({ ...selected, [p.id]: !!v })}
+                      />
+                      <Button variant="ghost" loading={!!generating[p.id]} onClick={() => void generate([p.id], false)}>
+                        Regenerate
+                      </Button>
+                    </div>
+                    <div className={`grid gap-4 lg:grid-cols-2 ${on ? '' : 'opacity-50'}`}>
+                      <div className="flex flex-col gap-2">
+                        <InputArea
+                          aria-label={`${p.name} post`}
+                          value={text}
+                          rows={6}
+                          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setTexts({ ...texts, [p.id]: e.target.value })}
+                          placeholder={generating[p.id] ? 'Writing a draft…' : 'Write your post, or regenerate a draft'}
+                          variant={over ? 'error' : 'default'}
+                        />
+                        <div className="flex justify-between gap-3 text-sm" aria-live="polite">
+                          <span className={over || w?.tone === 'error' ? 'text-kumo-danger' : 'text-kumo-warning'}>
+                            {over ? `Over the ${p.limit.toLocaleString('en-GB')} character limit` : w?.text}
+                          </span>
+                          <span className={`shrink-0 tabular-nums ${over ? 'text-kumo-danger' : 'text-kumo-subtle'}`}>
+                            {count.toLocaleString('en-GB')} / {p.limit.toLocaleString('en-GB')}
+                          </span>
+                        </div>
+                        {p.id === 'bluesky' && (
+                          <InputArea
+                            label="First reply (carries the episode link)"
+                            value={comment}
+                            rows={2}
+                            maxLength={300}
+                            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setComment(e.target.value)}
+                          />
+                        )}
+                      </div>
+                      <PostPreview
+                        platform={p}
+                        name={data.podcast.title}
+                        handle={p.handle}
+                        avatar={data.podcast.artwork_url}
+                        artwork={ep.artwork_url}
+                        text={text}
+                        reply={p.id === 'bluesky' ? comment : undefined}
+                        showArtwork={includeArtwork}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </Section>
+
+          <Section title="Send">
+            <div className="flex flex-col gap-4">
+              <div className="flex">
+                <Tabs
+                  variant="segmented"
+                  value={mode}
+                  onValueChange={(v) => setMode(v === 'schedule' ? 'schedule' : 'now')}
+                  tabs={[
+                    { value: 'now', label: 'Post now' },
+                    { value: 'schedule', label: 'Schedule' },
+                  ]}
                 />
+              </div>
+              {mode === 'schedule' && (
+                <div className="max-w-xs">
+                  <Input
+                    label={`Post at (${tz})`}
+                    type="datetime-local"
+                    value={when}
+                    onChange={(e) => setWhen(e.target.value)}
+                    description={`Suggested slot: ${formatDateTime(data.default_slot.utc, tz)}`}
+                  />
+                </div>
               )}
-              <Checkbox
-                label={instagramOn ? 'Attach episode artwork (Instagram always needs it)' : 'Attach episode artwork'}
-                checked={includeArtwork}
-                disabled={instagramOn}
-                onCheckedChange={(v: boolean) => setArtwork(!!v)}
-              />
-              <div>
-                <Button variant="primary" icon={PaperPlaneTilt} loading={submitting} onClick={() => void submit()}>
-                  {mode === 'schedule' ? 'Schedule post' : 'Post now'}
+              <div className="flex flex-col gap-3 border-t border-kumo-line pt-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                <div className="min-w-0">
+                  <p className="text-base text-kumo-default">Attach the episode artwork</p>
+                  <p className="text-sm text-kumo-subtle">{instagramOn ? 'Always on while Instagram is selected: it needs an image.' : 'Shown under the post on every network.'}</p>
+                </div>
+                <Switch aria-label="Attach the episode artwork" checked={includeArtwork} disabled={instagramOn} onCheckedChange={(v: boolean) => setArtwork(!!v)} />
+              </div>
+              <div className="flex flex-col gap-2 border-t border-kumo-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-kumo-subtle">
+                  {chosen.length ? `To ${chosen.map((p) => p.name).join(', ')}` : 'Switch on at least one network above.'}
+                  {mode === 'schedule' ? '. Scheduled posts never go out before the episode is live.' : ''}
+                </p>
+                <Button variant="primary" size="lg" loading={submitting} disabled={!chosen.length || anyOver} onClick={() => void submit()}>
+                  {mode === 'schedule' ? 'Schedule posts' : 'Post now'}
                 </Button>
               </div>
               {progress && (
-                <div className="space-y-3 rounded-lg border border-kumo-line p-3" role="status" aria-live="polite">
+                <div className="flex flex-col gap-3 rounded-lg bg-kumo-recessed p-4" role="status" aria-live="polite">
                   <Meter
                     label={
                       progress.complete
@@ -445,14 +485,14 @@ export default function EpisodeSocial() {
                     value={progress.total ? Math.round((progress.completed / progress.total) * 100) : 0}
                     customValue={`${progress.completed} / ${progress.total}`}
                   />
-                  <ul className="space-y-1.5 text-sm">
+                  <ul className="flex flex-col gap-1.5 text-sm">
                     {progress.posts.map((p) => (
                       <li key={p.id} className="flex items-start justify-between gap-3">
-                        <span className="font-medium">{p.platform_name}</span>
+                        <span className="font-medium text-kumo-default">{p.platform_name}</span>
                         <span className={`text-right ${p.status === 'failed' ? 'text-kumo-danger' : p.status === 'posted' ? (p.error ? 'text-kumo-warning' : 'text-kumo-success') : 'text-kumo-subtle'}`}>
                           {p.detail}
                           {p.status === 'posted' && p.url && (
-                            <a className="ml-2 text-kumo-link underline" href={p.url} target="_blank" rel="noreferrer">
+                            <a className="ml-2 text-kumo-link hover:underline" href={p.url} target="_blank" rel="noreferrer">
                               View post
                             </a>
                           )}
@@ -462,105 +502,70 @@ export default function EpisodeSocial() {
                   </ul>
                 </div>
               )}
-            </Section>
-          </div>
-
-          <aside className="space-y-6">
-            <Section title="Tips">
-              <ul className="list-disc space-y-2 pl-4 text-sm text-kumo-subtle">
-                <li>One fact-checked AI draft is reused across networks; PodKit adds each network's link or reply format.</li>
-                <li>Regenerate refreshes only that card. Empty cards reuse a saved draft without another AI call.</li>
-                <li>Bluesky publishes the episode link as the first reply.</li>
-                <li>Instagram always includes the episode artwork.</li>
-                <li>Scheduled posts never go out before the episode itself is live.</li>
-              </ul>
-            </Section>
-          </aside>
-        </div>
+            </div>
+          </Section>
+        </>
       )}
 
-      <div className="mt-6">
-        <Section title="Post history">
-          {data.posts.length === 0 ? (
-            <p className="text-sm text-kumo-subtle">No posts yet for this episode.</p>
-          ) : (
-            <div className="-mx-5 overflow-x-auto">
-              <Table>
-                <Table.Header>
-                  <Table.Row>
-                    <Table.Head>Platform</Table.Head>
-                    <Table.Head>Status</Table.Head>
-                    <Table.Head>Text</Table.Head>
-                    <Table.Head>When</Table.Head>
-                    <Table.Head>
-                      <span className="sr-only">Actions</span>
-                    </Table.Head>
-                  </Table.Row>
-                </Table.Header>
-                <Table.Body>
-                  {data.posts.map((post) => {
-                    const b = STATUS_BADGE[post.status] ?? STATUS_BADGE.draft;
-                    return (
-                      <Table.Row key={post.id}>
-                        <Table.Cell className="whitespace-nowrap">
-                          {data.platform_names[post.platform] ?? post.platform}
-                          {post.source === 'backfill' && (
-                            <Badge variant="info" className="ml-2">
-                              Auto
-                            </Badge>
-                          )}
-                        </Table.Cell>
-                        <Table.Cell>
-                          <Badge variant={b.variant}>{b.label}</Badge>
-                        </Table.Cell>
-                        <Table.Cell className="max-w-md">
-                          <p className="line-clamp-2 whitespace-pre-wrap text-sm" title={post.text}>
-                            {post.text}
-                          </p>
-                          {post.comment_text && <p className="truncate text-xs text-kumo-subtle">↳ {post.comment_text}</p>}
-                          {post.error && <p className={`text-xs ${post.status === 'failed' ? 'text-kumo-danger' : 'text-kumo-warning'}`}>{post.error.slice(0, 200)}</p>}
-                        </Table.Cell>
-                        <Table.Cell className="whitespace-nowrap text-sm">
-                          {formatDateTime(post.status === 'posted' && post.posted_at ? post.posted_at : post.scheduled_at, data.podcast.timezone)}
-                        </Table.Cell>
-                        <Table.Cell className="whitespace-nowrap text-right">
-                          <div className="flex justify-end gap-1.5">
-                            {post.status === 'posted' && post.post_url && (
-                              <a href={post.post_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm text-kumo-link underline">
-                                View <ArrowSquareOut size={14} />
-                              </a>
-                            )}
-                            {post.omnipost_post_id && post.status !== 'posted' && (
-                              <Button size="xs" variant="ghost" onClick={() => void action(post, 'refresh')}>
-                                Check status
-                              </Button>
-                            )}
-                            {post.status === 'scheduled' && (
-                              <Button size="xs" variant="secondary" onClick={() => void action(post, 'cancel')}>
-                                Cancel
-                              </Button>
-                            )}
-                            {post.status === 'failed' && (
-                              <Button size="xs" variant="secondary" onClick={() => void action(post, 'retry')}>
-                                Retry
-                              </Button>
-                            )}
-                            {(post.status === 'draft' || post.status === 'cancelled' || post.status === 'failed') && (
-                              <Button size="xs" variant="secondary-destructive" onClick={() => void action(post, 'delete')}>
-                                Delete
-                              </Button>
-                            )}
-                          </div>
-                        </Table.Cell>
-                      </Table.Row>
-                    );
-                  })}
-                </Table.Body>
-              </Table>
-            </div>
-          )}
-        </Section>
-      </div>
+      <section aria-labelledby="post-history" className="flex flex-col gap-3">
+        <h2 id="post-history" className="text-lg font-semibold text-kumo-strong">
+          History {data.posts.length > 0 && <span className="font-normal text-kumo-subtle">({data.posts.length})</span>}
+        </h2>
+        {data.posts.length === 0 ? (
+          <p className="text-sm text-kumo-subtle">Posts about this episode will be listed here once they are sent or scheduled.</p>
+        ) : (
+          <ul className="divide-y divide-kumo-line overflow-hidden rounded-xl bg-kumo-base ring ring-kumo-line">
+            {data.posts.map((post) => {
+              const b = STATUS_BADGE[post.status] ?? STATUS_BADGE.draft;
+              const at = post.status === 'posted' && post.posted_at ? post.posted_at : post.scheduled_at;
+              return (
+                <li key={post.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:gap-6 sm:p-5">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-kumo-strong">{data.platform_names[post.platform] ?? post.platform}</span>
+                      <Badge variant={b.variant}>{b.label}</Badge>
+                      {post.source === 'backfill' && <span className="text-xs text-kumo-subtle">Automatic</span>}
+                      <span className="text-sm text-kumo-subtle">{formatDateTime(at, tz)}</span>
+                    </div>
+                    <p className="line-clamp-2 text-sm whitespace-pre-wrap text-kumo-default" title={post.text}>
+                      {post.text}
+                    </p>
+                    {post.comment_text && <p className="truncate text-xs text-kumo-subtle">Reply: {post.comment_text}</p>}
+                    {post.error && <p className={`text-sm ${post.status === 'failed' ? 'text-kumo-danger' : 'text-kumo-warning'}`}>{post.error.slice(0, 200)}</p>}
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {post.status === 'posted' && post.post_url && (
+                      <a href={post.post_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm text-kumo-link hover:underline">
+                        View post <LinkExternalIcon size={14} />
+                      </a>
+                    )}
+                    {post.omnipost_post_id && post.status !== 'posted' && (
+                      <Button size="sm" variant="ghost" onClick={() => void action(post, 'refresh')}>
+                        Check status
+                      </Button>
+                    )}
+                    {post.status === 'scheduled' && (
+                      <Button size="sm" variant="secondary" onClick={() => void action(post, 'cancel')}>
+                        Cancel
+                      </Button>
+                    )}
+                    {post.status === 'failed' && (
+                      <Button size="sm" variant="secondary" onClick={() => void action(post, 'retry')}>
+                        Retry
+                      </Button>
+                    )}
+                    {(post.status === 'draft' || post.status === 'cancelled' || post.status === 'failed') && (
+                      <Button size="sm" variant="secondary-destructive" onClick={() => void action(post, 'delete')}>
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

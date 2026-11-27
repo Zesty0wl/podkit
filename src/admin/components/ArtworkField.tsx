@@ -5,7 +5,6 @@
  */
 import { useRef, useState, type ReactNode } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
-import { Image as ImageIcon, Trash, UploadSimple } from '@phosphor-icons/react';
 import { api } from '../lib/api';
 import { notify } from './toast';
 
@@ -80,8 +79,8 @@ export function ArtworkField<T = unknown>({
   };
 
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-      <div className="flex size-40 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-kumo-line bg-kumo-recessed">
+    <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+      <div className="flex size-40 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-kumo-recessed ring ring-kumo-line">
         {shown ? (
           <img
             src={shown}
@@ -90,28 +89,28 @@ export function ArtworkField<T = unknown>({
             onError={() => fallbackUrl && src !== fallbackUrl && setSrc(fallbackUrl)}
           />
         ) : (
-          <ImageIcon size={40} className="text-kumo-subtle" aria-hidden />
+          <span className="px-4 text-center text-sm text-kumo-subtle">No artwork</span>
         )}
       </div>
-      <div className="space-y-2">
-        <p className="text-sm text-kumo-subtle">Square JPEG or PNG, 1400–3000 pixels. Larger files are compressed to under 512 KB.</p>
-        <div className="flex flex-wrap gap-2">
-          <input
-            ref={input}
-            type="file"
-            accept="image/jpeg,image/png"
-            className="sr-only"
-            aria-label={`Upload ${label.toLowerCase()}`}
-            onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])}
-          />
-          <Button size="sm" icon={UploadSimple} loading={busy} disabled={disabled} onClick={() => input.current?.click()}>
-            {imageUrl ? 'Replace' : 'Upload'}
+      <div className="flex min-w-0 flex-col gap-3">
+        <p className="text-sm text-kumo-subtle">Square JPEG or PNG, at least 1400 pixels. Larger images are scaled to 3000 pixels and compressed.</p>
+        <input
+          ref={input}
+          type="file"
+          accept="image/jpeg,image/png"
+          className="sr-only"
+          tabIndex={-1}
+          aria-label={`Upload ${label.toLowerCase()}`}
+          onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" loading={busy} disabled={disabled} onClick={() => input.current?.click()}>
+            {imageUrl ? 'Replace image' : 'Choose image'}
           </Button>
+          {extra}
           {removePath && imageUrl && (
             <Button
-              size="sm"
               variant="secondary-destructive"
-              icon={Trash}
               disabled={disabled || busy}
               onClick={async () => {
                 try {
@@ -125,7 +124,6 @@ export function ArtworkField<T = unknown>({
             </Button>
           )}
         </div>
-        {extra}
       </div>
     </div>
   );

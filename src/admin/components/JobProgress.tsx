@@ -43,7 +43,6 @@ export function JobProgress({
       </div>
       {cancellable && (job.status === 'queued' || job.status === 'running') && (
         <Button
-          size="sm"
           variant="secondary"
           onClick={() => api.post(`/api/jobs/${job.id}/cancel`).catch((e) => notify.error(e, 'Could not cancel'))}
         >
