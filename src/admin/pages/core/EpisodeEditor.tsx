@@ -4,7 +4,7 @@
  * left and jump anywhere. A new episode is created as a draft as soon as it has a title, so uploads
  * and transcripts have something to attach to.
  */
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Button, LinkButton } from '@cloudflare/kumo/components/button';
 import { Input } from '@cloudflare/kumo/components/input';
 import { Banner } from '@cloudflare/kumo/components/banner';
@@ -21,13 +21,14 @@ import { DescriptionEditor, htmlToText } from '../../components/DescriptionEdito
 import { PersonsEditor } from '../../components/PersonsEditor';
 import { StatusBadge } from '../../components/StatusBadge';
 import { notify } from '../../components/toast';
-import { formatDate, formatDateTime, formatDuration } from '../../components/format';
+import { formatDate, formatDuration } from '../../components/format';
 import { ErrorState, FieldGrid, Loading, PageHeader, Section } from '../../components/ui';
 import { AudioSection } from './episode/AudioSection';
 import { PageAddress, slugify, useSiteOrigin } from './episode/PageAddress';
 import { PublishSection } from './episode/PublishSection';
 import { SoundbitesEditor } from './episode/SoundbitesEditor';
 import { StepNav, type Step } from './episode/StepNav';
+import { SettingsGroup, SettingsRow, When } from '../integrations/settings-ui';
 import { formPatch, toForm, type AdminEpisode, type EpisodeForm, type EpisodeResponse } from './episode/types';
 
 const TranscriptPanel = lazy(() => import('../transcript/TranscriptPanel'));
@@ -170,32 +171,6 @@ function stepsFor(ep: AdminEpisode, form: EpisodeForm, audioJob: EpisodeResponse
     },
   };
   return STEP_LABELS.map((s) => ({ ...s, ...hints[s.value] }));
-}
-
-/** A titled group inside a section, separated from the one above by a hairline. */
-function Sub({ title, help, children }: { title: string; help?: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-4 border-t border-kumo-line pt-5 first:border-t-0 first:pt-0">
-      <div>
-        <h3 className="text-base font-medium text-kumo-strong">{title}</h3>
-        {help && <p className="text-sm text-kumo-subtle">{help}</p>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-/** A settings-style row: label and help on the left, control on the right on wide screens. */
-function Row({ label, help, children }: { label: ReactNode; help?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-      <div className="min-w-0">
-        <div className="text-base text-kumo-default">{label}</div>
-        {help && <p className="text-sm text-kumo-subtle">{help}</p>}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
 }
 
 function EditEpisode({ id }: { id: number }) {
@@ -425,95 +400,94 @@ function EditEpisode({ id }: { id: number }) {
 
           {step === 'details' && (
             <>
-              <Section title="Numbering">
-                <FieldGrid cols={3}>
-                  <Input label="Season" type="number" min={0} value={form.season_number} disabled={readOnly} onChange={(e) => set('season_number', e.target.value)} />
-                  <Input label="Episode" type="number" min={0} value={form.episode_number} disabled={readOnly} onChange={(e) => set('episode_number', e.target.value)} />
+              <SettingsGroup title="Numbering" description="How podcast apps number and label the episode.">
+                <SettingsRow label="Season" htmlFor="ep-season" field>
+                  <Input id="ep-season" aria-label="Season" type="number" min={0} value={form.season_number} disabled={readOnly} onChange={(e) => set('season_number', e.target.value)} />
+                </SettingsRow>
+                <SettingsRow label="Episode number" htmlFor="ep-number" field>
+                  <Input id="ep-number" aria-label="Episode number" type="number" min={0} value={form.episode_number} disabled={readOnly} onChange={(e) => set('episode_number', e.target.value)} />
+                </SettingsRow>
+                <SettingsRow label="Type" help="Trailers and bonus episodes are labelled as such in podcast apps." field>
                   <Select
                     className="w-full"
-                    label="Type"
+                    aria-label="Episode type"
                     value={form.episode_type}
                     disabled={readOnly}
                     onValueChange={(v) => v && set('episode_type', v as EpisodeForm['episode_type'])}
                     items={{ full: 'Full episode', trailer: 'Trailer', bonus: 'Bonus' }}
                   />
-                </FieldGrid>
-                <div className="border-t border-kumo-line pt-4">
-                  <Row label="Explicit content" help="Podcast apps label the episode and may hide it from younger listeners.">
-                    <Switch
-                      aria-label="Explicit content"
-                      checked={form.explicit}
-                      disabled={readOnly}
-                      onCheckedChange={(v: boolean) => set('explicit', v)}
-                    />
-                  </Row>
-                </div>
-              </Section>
-              <Section title="Podcasting 2.0" description="Optional extras that some podcast apps show.">
-                <Sub title="Guests" help="People who appear in this episode. Hosts are set in Show settings.">
+                </SettingsRow>
+                <SettingsRow label="Explicit content" help="Podcast apps label the episode and may hide it from younger listeners.">
+                  <Switch aria-label="Explicit content" checked={form.explicit} disabled={readOnly} onCheckedChange={(v: boolean) => set('explicit', v)} />
+                </SettingsRow>
+              </SettingsGroup>
+              <SettingsGroup title="Podcasting 2.0" description="Optional extras that some podcast apps show.">
+                <SettingsRow label="Guests" help="People who appear in this episode. Hosts are set in Show settings." stacked>
                   <PersonsEditor value={form.persons} onChange={(v) => set('persons', v)} addLabel="Add guest" defaultRole="guest" disabled={readOnly} />
-                </Sub>
-                <Sub title="Soundbites" help="Short highlights that apps can play as previews.">
+                </SettingsRow>
+                <SettingsRow label="Soundbites" help="Short highlights that apps can play as previews." stacked>
                   <SoundbitesEditor value={form.soundbites} onChange={(v) => set('soundbites', v)} disabled={readOnly} />
-                </Sub>
-                <Sub title="Location" help="Where the episode was recorded or what place it is about.">
+                </SettingsRow>
+                <SettingsRow label="Location" help="Where the episode was recorded or what place it is about." stacked>
                   <FieldGrid cols={3}>
                     <Input label="Place name" placeholder="Paris, France" value={form.location_name} disabled={readOnly} onChange={(e) => set('location_name', e.target.value)} />
                     <Input label="Coordinates" placeholder="geo:48.8566,2.3522" value={form.location_geo} disabled={readOnly} onChange={(e) => set('location_geo', e.target.value)} />
                     <Input label="OpenStreetMap ID" placeholder="R7444" value={form.location_osm} disabled={readOnly} onChange={(e) => set('location_osm', e.target.value)} />
                   </FieldGrid>
-                </Sub>
-              </Section>
+                </SettingsRow>
+              </SettingsGroup>
             </>
           )}
 
           {step === 'publish' && (
             <>
-              <Section title="Publishing">
-                <PublishSection
-                  episode={ep}
-                  timezone={timezone}
-                  saving={saving}
-                  readOnly={readOnly}
-                  audioPending={!!data.audio_job}
-                  unsaved={dirty && !readOnly}
-                  onApply={(p) => void save(p)}
-                />
-              </Section>
-              <Section title="Share">
-                <div className="divide-y divide-kumo-line">
-                  {can(session.user, 'editor') && (
-                    <Row label="Social media posts" help="Write, schedule and track posts about this episode.">
-                      <Button variant="secondary" onClick={() => navigate(`/admin/episodes/${ep.id}/social`)}>
-                        Open social posts
-                      </Button>
-                    </Row>
+              <SettingsGroup title="Publishing">
+                <div className="px-5 py-5 sm:px-6">
+                  <PublishSection
+                    episode={ep}
+                    timezone={timezone}
+                    saving={saving}
+                    readOnly={readOnly}
+                    audioPending={!!data.audio_job}
+                    unsaved={dirty && !readOnly}
+                    onApply={(p) => void save(p)}
+                  />
+                </div>
+              </SettingsGroup>
+              <SettingsGroup
+                title="Share"
+                footer={
+                  <span className="break-all">
+                    GUID <code className="font-mono text-xs">{ep.guid}</code> · created <When iso={ep.created_at} />
+                  </span>
+                }
+              >
+                {can(session.user, 'editor') && (
+                  <SettingsRow label="Social media posts" help="Write, schedule and track posts about this episode.">
+                    <Button variant="secondary" onClick={() => navigate(`/admin/episodes/${ep.id}/social`)}>
+                      Open social posts
+                    </Button>
+                  </SettingsRow>
+                )}
+                <SettingsRow
+                  label="Episode page"
+                  help={ep.is_live ? <span className="break-all">{pageUrl.replace(/^https?:\/\//, '')}</span> : 'The public page appears once the episode is published.'}
+                >
+                  {ep.is_live && (
+                    <LinkButton href={pageUrl} external variant="secondary">
+                      Open page <LinkExternalIcon size={16} />
+                    </LinkButton>
                   )}
-                  <Row
-                    label="Episode page"
-                    help={ep.is_live ? <span className="break-all">{pageUrl.replace(/^https?:\/\//, '')}</span> : 'The public page appears once the episode is published.'}
-                  >
-                    {ep.is_live && (
-                      <LinkButton href={pageUrl} external variant="secondary">
-                        Open page <LinkExternalIcon size={16} />
-                      </LinkButton>
-                    )}
-                  </Row>
-                </div>
-                <p className="text-xs break-all text-kumo-subtle">
-                  GUID <code className="font-mono">{ep.guid}</code>
-                  {ep.created_at && <> · created {formatDateTime(ep.created_at, timezone)}</>}
-                </p>
-              </Section>
+                </SettingsRow>
+              </SettingsGroup>
               {!readOnly && (
-                <div className="flex flex-col gap-3 px-1 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-sm text-kumo-subtle">
-                    Archiving hides an episode but keeps everything. Deleting removes it and its files for good.
-                  </p>
-                  <Button variant="secondary-destructive" onClick={remove} className="shrink-0">
-                    Delete episode
-                  </Button>
-                </div>
+                <SettingsGroup>
+                  <SettingsRow label="Delete episode" help="Archiving hides an episode but keeps everything. Deleting removes it and its files for good.">
+                    <Button variant="secondary-destructive" onClick={remove}>
+                      Delete episode
+                    </Button>
+                  </SettingsRow>
+                </SettingsGroup>
               )}
             </>
           )}

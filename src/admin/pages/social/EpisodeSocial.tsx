@@ -16,6 +16,7 @@ import { ErrorState, Loading, PageHeader, Section } from '../../components/ui';
 import { errorMessage, formatDateTime } from '../../components/format';
 import { notify } from '../../components/toast';
 import { useConfirm } from '../../components/ConfirmDialog';
+import { GroupActions, SettingsGroup, SettingsRow, When } from '../integrations/settings-ui';
 
 interface Post {
   id: number;
@@ -362,11 +363,10 @@ export default function EpisodeSocial() {
             />
           )}
 
-          <Section
+          <SettingsGroup
             title="Posts"
             description="One fact-checked AI draft is adapted for each network. Regenerate refreshes just that one; Bluesky carries the link in the first reply."
           >
-            <ul className="flex flex-col divide-y divide-kumo-line">
               {data.platforms.map((p) => {
                 const text = texts[p.id] ?? '';
                 const count = effectiveCount(p.id, text);
@@ -374,7 +374,7 @@ export default function EpisodeSocial() {
                 const w = warnings[p.id];
                 const on = !!selected[p.id];
                 return (
-                  <li key={p.id} className="flex flex-col gap-4 py-6 first:pt-0 last:pb-0">
+                  <div key={p.id} className="flex flex-col gap-4 px-5 py-5 sm:px-6">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <Switch
                         label={<span className="text-base font-medium text-kumo-strong">{p.name}</span>}
@@ -424,86 +424,72 @@ export default function EpisodeSocial() {
                         showArtwork={includeArtwork}
                       />
                     </div>
-                  </li>
+                  </div>
                 );
               })}
-            </ul>
-          </Section>
+          </SettingsGroup>
 
-          <Section title="Send">
-            <div className="flex flex-col gap-4">
-              <div className="flex">
-                <Tabs
-                  variant="segmented"
-                  value={mode}
-                  onValueChange={(v) => setMode(v === 'schedule' ? 'schedule' : 'now')}
-                  tabs={[
-                    { value: 'now', label: 'Post now' },
-                    { value: 'schedule', label: 'Schedule' },
-                  ]}
+          <SettingsGroup title="Send">
+            <SettingsRow label="When">
+              <Tabs
+                variant="segmented"
+                value={mode}
+                onValueChange={(v) => setMode(v === 'schedule' ? 'schedule' : 'now')}
+                tabs={[
+                  { value: 'now', label: 'Post now' },
+                  { value: 'schedule', label: 'Schedule' },
+                ]}
+              />
+            </SettingsRow>
+            {mode === 'schedule' && (
+              <SettingsRow label={`Post at (${tz})`} help={`Suggested slot: ${formatDateTime(data.default_slot.utc, tz)}. Posts never go out before the episode is live.`} htmlFor="social-when" field>
+                <Input id="social-when" aria-label="Post at" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+              </SettingsRow>
+            )}
+            <SettingsRow
+              label="Attach the episode artwork"
+              help={instagramOn ? 'Always on while Instagram is selected: it needs an image.' : 'Shown with the post on every network.'}
+            >
+              <Switch aria-label="Attach the episode artwork" checked={includeArtwork} disabled={instagramOn} onCheckedChange={(v: boolean) => setArtwork(!!v)} />
+            </SettingsRow>
+            <GroupActions note={chosen.length ? `To ${chosen.map((p) => p.name).join(', ')}` : 'Switch on at least one network above.'}>
+              <Button variant="primary" size="lg" loading={submitting} disabled={!chosen.length || anyOver} onClick={() => void submit()}>
+                {mode === 'schedule' ? 'Schedule posts' : 'Post now'}
+              </Button>
+            </GroupActions>
+            {progress && (
+              <div className="flex flex-col gap-3 px-5 py-4 sm:px-6" role="status" aria-live="polite">
+                <Meter
+                  label={
+                    progress.complete
+                      ? progress.failed
+                        ? 'Publishing finished with errors'
+                        : progress.warnings
+                          ? 'Publishing complete with warnings'
+                          : 'Publishing complete'
+                      : progressNote || 'Publishing social posts…'
+                  }
+                  value={progress.total ? Math.round((progress.completed / progress.total) * 100) : 0}
+                  customValue={`${progress.completed} / ${progress.total}`}
                 />
+                <ul className="flex flex-col gap-1.5 text-sm">
+                  {progress.posts.map((p) => (
+                    <li key={p.id} className="flex items-start justify-between gap-3">
+                      <span className="font-medium text-kumo-default">{p.platform_name}</span>
+                      <span className={`text-right ${p.status === 'failed' ? 'text-kumo-danger' : p.status === 'posted' ? (p.error ? 'text-kumo-warning' : 'text-kumo-success') : 'text-kumo-subtle'}`}>
+                        {p.detail}
+                        {p.status === 'posted' && p.url && (
+                          <a className="ml-2 text-kumo-link hover:underline" href={p.url} target="_blank" rel="noreferrer">
+                            View post
+                          </a>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </div>
-              {mode === 'schedule' && (
-                <div className="max-w-xs">
-                  <Input
-                    label={`Post at (${tz})`}
-                    type="datetime-local"
-                    value={when}
-                    onChange={(e) => setWhen(e.target.value)}
-                    description={`Suggested slot: ${formatDateTime(data.default_slot.utc, tz)}`}
-                  />
-                </div>
-              )}
-              <div className="flex flex-col gap-3 border-t border-kumo-line pt-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                <div className="min-w-0">
-                  <p className="text-base text-kumo-default">Attach the episode artwork</p>
-                  <p className="text-sm text-kumo-subtle">{instagramOn ? 'Always on while Instagram is selected: it needs an image.' : 'Shown under the post on every network.'}</p>
-                </div>
-                <Switch aria-label="Attach the episode artwork" checked={includeArtwork} disabled={instagramOn} onCheckedChange={(v: boolean) => setArtwork(!!v)} />
-              </div>
-              <div className="flex flex-col gap-2 border-t border-kumo-line pt-4 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm text-kumo-subtle">
-                  {chosen.length ? `To ${chosen.map((p) => p.name).join(', ')}` : 'Switch on at least one network above.'}
-                  {mode === 'schedule' ? '. Scheduled posts never go out before the episode is live.' : ''}
-                </p>
-                <Button variant="primary" size="lg" loading={submitting} disabled={!chosen.length || anyOver} onClick={() => void submit()}>
-                  {mode === 'schedule' ? 'Schedule posts' : 'Post now'}
-                </Button>
-              </div>
-              {progress && (
-                <div className="flex flex-col gap-3 rounded-lg bg-kumo-recessed p-4" role="status" aria-live="polite">
-                  <Meter
-                    label={
-                      progress.complete
-                        ? progress.failed
-                          ? 'Publishing finished with errors'
-                          : progress.warnings
-                            ? 'Publishing complete with warnings'
-                            : 'Publishing complete'
-                        : progressNote || 'Publishing social posts…'
-                    }
-                    value={progress.total ? Math.round((progress.completed / progress.total) * 100) : 0}
-                    customValue={`${progress.completed} / ${progress.total}`}
-                  />
-                  <ul className="flex flex-col gap-1.5 text-sm">
-                    {progress.posts.map((p) => (
-                      <li key={p.id} className="flex items-start justify-between gap-3">
-                        <span className="font-medium text-kumo-default">{p.platform_name}</span>
-                        <span className={`text-right ${p.status === 'failed' ? 'text-kumo-danger' : p.status === 'posted' ? (p.error ? 'text-kumo-warning' : 'text-kumo-success') : 'text-kumo-subtle'}`}>
-                          {p.detail}
-                          {p.status === 'posted' && p.url && (
-                            <a className="ml-2 text-kumo-link hover:underline" href={p.url} target="_blank" rel="noreferrer">
-                              View post
-                            </a>
-                          )}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          </Section>
+            )}
+          </SettingsGroup>
         </>
       )}
 
@@ -525,7 +511,7 @@ export default function EpisodeSocial() {
                       <span className="font-medium text-kumo-strong">{data.platform_names[post.platform] ?? post.platform}</span>
                       <Badge variant={b.variant}>{b.label}</Badge>
                       {post.source === 'backfill' && <span className="text-xs text-kumo-subtle">Automatic</span>}
-                      <span className="text-sm text-kumo-subtle">{formatDateTime(at, tz)}</span>
+                      <When iso={at} className="text-sm text-kumo-subtle" />
                     </div>
                     <p className="line-clamp-2 text-sm whitespace-pre-wrap text-kumo-default" title={post.text}>
                       {post.text}
