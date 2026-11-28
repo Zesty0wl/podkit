@@ -33,7 +33,7 @@ async function status(env: Env) {
       db,
       `SELECT user_agent, SUM(is_unique) AS downloads FROM downloads
         WHERE source = 'media' AND is_bot = 0 AND platform = 'other' AND date >= ?
-        GROUP BY user_agent HAVING SUM(is_unique) > 0 ORDER BY downloads DESC LIMIT 10`,
+        GROUP BY user_agent HAVING SUM(is_unique) > 0 ORDER BY downloads DESC LIMIT 50`,
       since,
     ),
     first<{ counted: number; other: number }>(
@@ -49,7 +49,18 @@ async function status(env: Env) {
     reclassified,
     needs_reclassify: (reclassified?.version ?? null) !== c.version,
     job: job ? jobStatus(job) : null,
-    unrecognised: { since, downloads: totals?.other ?? 0, counted: totals?.counted ?? 0, top: unrecognised },
+    unrecognised: {
+      since,
+      downloads: totals?.other ?? 0,
+      counted: totals?.counted ?? 0,
+      // Only what the current lists still can't place (older rows may predate a list update).
+      top: unrecognised
+        .filter((r) => {
+          const k = c.classify(r.user_agent);
+          return k.platform === 'other' && !k.bot;
+        })
+        .slice(0, 10),
+    },
   };
 }
 

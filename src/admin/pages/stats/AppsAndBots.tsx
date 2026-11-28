@@ -15,7 +15,7 @@ import { notify } from '../../components/toast';
 import { ErrorState, Loading, PageHeader } from '../../components/ui';
 import { Link } from '../../lib/router';
 import { can, useSession } from '../../lib/session';
-import { RowValue, SettingsGroup, SettingsPage, SettingsRow, StatusPanel, When, ago, type Tone } from '../integrations/settings-ui';
+import { RowValue, SettingsGroup, SettingsPage, SettingsRow, StatusPanel, When, ago, fullDate, type Tone } from '../integrations/settings-ui';
 
 interface ListStatus {
   source: 'opawg' | 'podkit';
@@ -139,9 +139,7 @@ function ListGroup({ s }: { s: ListStatus }) {
       >
         <RowValue>
           {s.in_use === 'downloaded' ? (
-            <>
-              Downloaded <When iso={s.updated_at} />
-            </>
+            <span title={fullDate(s.updated_at)}>Downloaded {ago(s.updated_at).toLowerCase()}</span>
           ) : (
             `Built-in copy${s.builtin.date ? ` from ${formatDate(s.builtin.date)}` : ''}`
           )}
@@ -165,7 +163,7 @@ function ListGroup({ s }: { s: ListStatus }) {
       <SettingsRow label="Entries" stacked>
         <span className="text-base text-kumo-default tabular-nums">{countsText(s.counts)}</span>
       </SettingsRow>
-      {s.in_use === 'downloaded' && s.changes && (
+      {s.in_use === 'downloaded' && s.changes && Object.keys(s.changes).length > 0 && (
         <SettingsRow label="Latest version" stacked>
           <ChangeSummary changes={s.changes} />
         </SettingsRow>
