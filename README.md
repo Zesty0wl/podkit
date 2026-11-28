@@ -82,6 +82,39 @@ Then:
 If your podcast lives on part of another site's domain (for example `example.com/podcast`), add Worker
 routes for just the podcast paths instead. [MIGRATING.md](MIGRATING.md#5-cut-over) lists them.
 
+## Updating
+
+```sh
+git pull
+npm ci
+export PODKIT_CONFIG=wrangler.myshow.jsonc
+npm run db:migrate      # applies any new database migrations; safe to run when there are none
+npm run deploy
+```
+
+Run the migration before deploying: new code may expect new tables. Then reload any admin console
+tabs that were open, because they keep running the version they loaded until they're reloaded.
+
+## App and bot detection
+
+Every download is matched against two lists to work out which app it came from and whether it's a bot.
+Bots are recorded but never counted.
+
+- **[OPAWG's podcast user-agent lists](https://github.com/opawg/user-agents-v2)**: the podcast
+  industry's shared lists of apps, bots, HTTP libraries and devices.
+- **PodKit's additions** in [`lists/agents.json`](lists/agents.json): bots OPAWG doesn't list yet,
+  scraper networks, and how OPAWG's app names map onto PodKit's platform names.
+
+Each deployment downloads both from GitHub once a day and checks them before use. A list that fails
+the checks (broken patterns, a sudden drop in entries, or a change that would turn well-known apps like
+Apple Podcasts or Spotify into bots) is ignored, and the previous one stays in use. Copies built into
+the Worker cover the first start and any GitHub outage.
+
+The *Apps and bots* page under *System* shows when each list was last checked and changed, any
+failed check, and the user agents still counted as *Other*. When the lists change, an admin can
+preview the effect on past downloads and then re-check them, so history follows the same rules.
+[lists/README.md](lists/README.md) explains how to add a bot or app.
+
 ## Moving from Docker PodKit
 
 Earlier versions of PodKit ran as a Docker container. [MIGRATING.md](MIGRATING.md) is a step-by-step
