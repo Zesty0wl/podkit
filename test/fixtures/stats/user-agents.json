@@ -139,9 +139,9 @@
   "platform": "other",
   "device_type": "unknown",
   "device_name": "Unknown",
-  "is_bot": false,
-  "skip": false,
-  "bot_name": null
+  "is_bot": true,
+  "skip": true,
+  "bot_name": "Miso RSS collector"
  },
  {
   "ua": "Pocket Casts",
@@ -157,9 +157,9 @@
   "platform": "other",
   "device_type": "unknown",
   "device_name": "Unknown",
-  "is_bot": false,
-  "skip": false,
-  "bot_name": null
+  "is_bot": true,
+  "skip": true,
+  "bot_name": "PodcastArchiver"
  },
  {
   "ua": "iHeartRadio/10.67.1 (iPad; iOS 26.6.2; iPad14,10)",
@@ -289,7 +289,7 @@
  },
  {
   "ua": "Fountain/0.5.0 (Android 13)",
-  "platform": "other",
+  "platform": "fountain",
   "device_type": "Mobile",
   "device_name": "Android Phone",
   "is_bot": false,
@@ -301,9 +301,9 @@
   "platform": "other",
   "device_type": "unknown",
   "device_name": "Unknown",
-  "is_bot": false,
-  "skip": false,
-  "bot_name": null
+  "is_bot": true,
+  "skip": true,
+  "bot_name": "SOND link checker"
  },
  {
   "ua": "Pocket Casts/7.58 (Android 12)",
@@ -424,7 +424,7 @@
  },
  {
   "ua": "Acast/2.63.0 (Android 14)",
-  "platform": "other",
+  "platform": "acast",
   "device_type": "Mobile",
   "device_name": "Android Phone",
   "is_bot": false,
@@ -445,9 +445,9 @@
   "platform": "other",
   "device_type": "unknown",
   "device_name": "Unknown",
-  "is_bot": false,
-  "skip": false,
-  "bot_name": null
+  "is_bot": true,
+  "skip": true,
+  "bot_name": "SOND link checker"
  },
  {
   "ua": "Podcasts/4027.210.2 CFNetwork/3896.200.61 Darwin/27.2.0",
@@ -2200,9 +2200,9 @@
   "platform": "other",
   "device_type": "unknown",
   "device_name": "Unknown",
-  "is_bot": false,
-  "skip": false,
-  "bot_name": null
+  "is_bot": true,
+  "skip": true,
+  "bot_name": "PodcastArchive"
  },
  {
   "ua": "iHeartRadio/10.67.1 (Android 13; SM-N980F Build/TP1A.220624.014)",
@@ -2425,9 +2425,9 @@
   "platform": "other",
   "device_type": "unknown",
   "device_name": "Unknown",
-  "is_bot": false,
-  "skip": false,
-  "bot_name": null
+  "is_bot": true,
+  "skip": true,
+  "bot_name": "Guzzle"
  },
  {
   "ua": "iHeartRadio/10.67.0 (Android 16; 36018341 Build/BP2A.250605.031.A3)",
@@ -3892,9 +3892,9 @@
   "platform": "other",
   "device_type": "unknown",
   "device_name": "Unknown",
-  "is_bot": false,
-  "skip": false,
-  "bot_name": null
+  "is_bot": true,
+  "skip": true,
+  "bot_name": "Taddy asset cache"
  },
  {
   "ua": "iHeartRadio/10.67.1 (Android 14; Celero3 5G+ Build/UP1A.231005.007)",
@@ -4333,9 +4333,9 @@
   "platform": "other",
   "device_type": "unknown",
   "device_name": "Unknown",
-  "is_bot": false,
-  "skip": false,
-  "bot_name": null
+  "is_bot": true,
+  "skip": true,
+  "bot_name": "PodPulse transcriber"
  },
  {
   "ua": "Spotify/9.1.92 iOS/26.6.2 (iPhone18,1)",
@@ -5161,9 +5161,9 @@
   "platform": "other",
   "device_type": "unknown",
   "device_name": "Unknown",
-  "is_bot": false,
-  "skip": false,
-  "bot_name": null
+  "is_bot": true,
+  "skip": true,
+  "bot_name": "Dialt podcast fetcher"
  },
  {
   "ua": "iHeartRadio/10.67.1 (Android 11; KFRAWI Build/RS8337.3186N)",
@@ -10680,7 +10680,7 @@
   "device_name": "Unknown Computer",
   "is_bot": true,
   "skip": true,
-  "bot_name": null
+  "bot_name": "ffmpeg"
  },
  {
   "ua": "meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)",
@@ -10705,9 +10705,9 @@
   "platform": null,
   "device_type": "unknown",
   "device_name": "Unknown Computer",
-  "is_bot": false,
+  "is_bot": true,
   "skip": true,
-  "bot_name": null
+  "bot_name": "okhttp"
  },
  {
   "ua": "Harley/3.12.0.78 A5FPM1T85BR19/9.5.2.2478a",
@@ -10725,7 +10725,7 @@
   "device_name": "Unknown",
   "is_bot": true,
   "skip": true,
-  "bot_name": null
+  "bot_name": "Go Http Client"
  },
  {
   "ua": "WinampMPEG/5.09",

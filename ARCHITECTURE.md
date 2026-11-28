@@ -25,7 +25,7 @@ R2, Workflows, Images and Cron. One deployment hosts one show.
 | `src/worker/lib/` | Shared: `db`, `auth`, `crypto`, `settings`, `podcast` (types/queries), `time`, `events`, `http` |
 | `src/worker/feed/` | RSS/Podcasting 2.0 feed (`/feed.xml`) |
 | `src/worker/media/` | `/media/*` and legacy `/cdn/*`: R2 delivery with ranges + download logging |
-| `src/worker/stats/` | User-agent classification, download counting rules, stats queries, `/api/stats` |
+| `src/worker/stats/` | User-agent classification, app and bot lists (daily refresh), download counting rules, stats queries, `/api/stats` |
 | `src/worker/site/` | Public website (server-rendered Hono JSX), embed player, oEmbed, theme presets |
 | `src/worker/api/` | Admin JSON API: auth, episodes, podcast settings, users, uploads, jobs, activity, backup |
 | `src/worker/integrations/` | `zen` (AI), `assemblyai`, `social` (Omnipost), `youtube`, `podcastindex`, `vault` |
@@ -35,6 +35,8 @@ R2, Workflows, Images and Cron. One deployment hosts one show.
 | `public/static/` | Static public files served without the Worker (feed.xsl, player JS, site CSS, icons) |
 | `migrations/` | D1 schema (`wrangler d1 migrations`) |
 | `tools/migrate/` | Docker PodKit → Cloudflare migration (export script + importer) |
+| `lists/agents.json` | PodKit's additions to the OPAWG app and bot lists, read daily by every deployment (see `lists/README.md`) |
+| `tools/lists/` | Refreshes the built-in copy of the OPAWG lists (`npm run lists:snapshot`) |
 
 ## Conventions
 
@@ -65,3 +67,34 @@ R2, Workflows, Images and Cron. One deployment hosts one show.
 The feed generator is a faithful port of Docker PodKit's `podcast_feed` package. Episode GUIDs,
 enclosure URLs and element order must not change for a migrated show, or podcast apps will
 re-download or duplicate episodes. `test/feed.test.ts` compares output with a real feed.
+
+## App and bot detection
+
+Each download's user agent is classified when it is recorded (`stats/classify.ts`): which app or
+platform it came from, the device, and whether it is a bot (bots are stored but never counted).
+Two lists drive it, matched in OPAWG's recommended order (bots, then apps):
+
+- **OPAWG's podcast user-agent lists** (github.com/opawg/user-agents-v2): bots, apps, HTTP
+  libraries (those OPAWG marks as bots) and devices.
+- **PodKit's additions** (`lists/agents.json` on the main branch): bots OPAWG doesn't list yet, extra
+  bot keywords, scraper networks, and the mapping from OPAWG app names to PodKit platform keys, so
+  `Apple Podcasts` stays `apple` and history groups the same. Apps OPAWG knows that aren't mapped
+  get a key made from their name (`Fountain` → `fountain`).
+
+Rules carried over from Docker PodKit fill the gaps (generic players, browsers, the
+CFNetwork/Dalvik catch-alls).
+
+`stats/agent-lists.ts` downloads both lists once a day from the hourly cron (raw GitHub, then
+jsDelivr). A download is only stored if it parses, its patterns compile, entries match their own
+examples, no list shrinks by more than 30%, and a set of well-known listener apps still classify as
+listeners (`CANARIES`). Otherwise the previous lists stay in use and the failure shows on the admin
+*Apps and bots* page and in the activity log; it is retried after 6 hours. Accepted lists live in the
+`agent_lists` table; each isolate compiles them once and looks for a new version every five minutes.
+The Worker carries built-in copies for first start and outages.
+
+Past downloads keep their raw user agent, so `stats/reclassify.ts` can apply new lists to history.
+It changes past totals, so the admin page previews the effect and an admin starts the
+`reclassify_downloads` job explicitly.
+
+When you find a new bot or app, prefer a pull request to OPAWG so every podcast host benefits; add
+it to `lists/agents.json` meanwhile (and remove it once OPAWG has it).

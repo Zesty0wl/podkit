@@ -42,6 +42,7 @@ export {
   RssIcon,
   SearchIcon,
   ShareAndroidIcon,
+  ShieldCheckIcon,
   SignOutIcon,
   SunIcon,
   SyncIcon,

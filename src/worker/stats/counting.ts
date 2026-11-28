@@ -10,7 +10,8 @@
  *     isn't live (draft, archived, or scheduled and not yet due).
  *  2. Excluded IPs (settings `excluded_download_ips`)        -> filtered, not counted.
  *  3. Bots: no user agent, blocked networks, agents the platform classifier filters out,
- *     OPAWG bot patterns and keyword rules                     -> bot, not counted.
+ *     OPAWG and PodKit bot lists and keyword rules             -> bot, not counted.
+ *     (The lists are refreshed daily: see agent-lists.ts.)
  *  4. bytes=0-1 metadata probes (start 0, end <= 1)            -> metadata, not counted.
  *  5. Otherwise the row counts (is_unique = 1) when the file belongs to an episode and no
  *     counted row exists for the same episode + IP + user agent on the same day (the show's
@@ -18,12 +19,13 @@
  *  is_complete: at least 90% of the file in this request.
  *
  * Cost per counted request: at most one indexed read (episode + settings, cached per isolate for
- * a minute) and one write, an INSERT whose dedupe check is an indexed sub-select
+ * a minute), a tiny list-version read every few minutes per isolate, and one write, an INSERT whose dedupe check is an indexed sub-select
  * (idx_downloads_dedupe), so it is atomic without a transaction.
  */
 import { zonedParts, toIso } from '../lib/time';
 import { isPublished, type Episode } from '../lib/podcast';
 import { classifyUserAgent, excludedIpMatcher, skipReason } from './classify';
+import { loadClassifier } from './agent-lists';
 import { countryName } from './countries';
 import { loggedRange } from '../media/range';
 
@@ -151,7 +153,7 @@ export async function recordDownload(db: D1Database, hit: MediaHit): Promise<Rec
     const range = loggedRange(hit.rangeHeader, hit.size);
     if (!range) return { recorded: false };
 
-    const ctx = await lookupContext(db, hit.key);
+    const [ctx] = await Promise.all([lookupContext(db, hit.key), loadClassifier(db)]);
     const now = hit.now ?? new Date();
     // Unreleased episodes have no listeners yet: the only people with the URL are the team.
     if (ctx.episode && !isPublished(ctx.episode, toIso(now))) return { recorded: false };

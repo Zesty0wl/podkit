@@ -40,6 +40,8 @@ import {
   type StatsFilters,
 } from './queries';
 import { ipHash, maskIp } from './privacy';
+import { loadClassifier } from './agent-lists';
+import { detectionApi } from './detection-api';
 
 type C = Context<AppEnv>;
 
@@ -71,6 +73,14 @@ const json = <T>(c: C, data: T) => {
 
 export const statsApi = new Hono<AppEnv>()
   .use('*', requireRole('report'))
+  // Platform names for apps from newly downloaded lists (cheap: re-checked every few minutes).
+  .use('*', async (c, next) => {
+    await loadClassifier(c.env.DB);
+    await next();
+  })
+
+  /** The app and bot lists, and re-checking past downloads with them. */
+  .route('/detection', detectionApi)
 
   /** Dashboard: KPIs, 90-day trend, latest launch vs typical, recent releases, top episodes, platforms, countries, insights. */
   .get('/overview', async (c) => {

@@ -1,0 +1,120 @@
+{
+  "$comment": "PodKit's additions to the OPAWG lists. Every PodKit deployment downloads this file once a day from the main branch. See lists/README.md before editing.",
+  "schema": 1,
+  "updated": "2026-11-28",
+  "platforms": {
+    "Apple Podcasts": "apple",
+    "Apple HomePod": "apple",
+    "Apple TV": "apple",
+    "Apple AirPlay": "apple",
+    "iTunes": "apple",
+    "Spotify": "spotify",
+    "Deezer": "deezer",
+    "iHeartRadio": "iheart",
+    "iVoox": "ivoox",
+    "Podcast Addict": "podcastaddict",
+    "Podcast Guru": "podcastguru",
+    "Overcast": "overcast",
+    "Pocket Casts": "pocketcasts",
+    "Castro": "castro",
+    "Downcast": "downcast",
+    "Google Podcasts": "google",
+    "Stitcher": "stitcher",
+    "TuneIn": "tunein",
+    "The Podcast App": "podcastapp",
+    "AntennaPod": "antennapod",
+    "Podbean": "podbean",
+    "Podcast Republic": "podcastrepublic",
+    "CastBox": "castbox",
+    "Amazon Music": "amazonmusic",
+    "Alexa-enabled device": "amazon_alexa",
+    "Audible": "audible",
+    "MusicBee": "musicbee",
+    "Sonos": "sonos",
+    "Bose SoundTouch": "smart_speaker",
+    "Roku": "smart_tv",
+    "Chromecast device": "smart_tv",
+    "LG webOS TV": "smart_tv",
+    "Android Browser": "web",
+    "VLC media player": "vlc",
+    "Windows Media Player": "wmplayer",
+    "MPlayer": "mplayer",
+    "Rhythmbox": "rhythmbox",
+    "Winamp": "media_player",
+    "Snipd": "snipd",
+    "Podimo": "podimo",
+    "miaocast": "miaocast",
+    "JioSaavn": "jiosaavn",
+    "radio.de": "radio_de",
+    "Facebook": "facebook_crawler",
+    "Twitter": "twitter_crawler"
+  },
+  "apps": [],
+  "bots": [
+    {
+      "name": "Miso RSS collector",
+      "pattern": "^Miso-S2S-RSS-Collector/",
+      "examples": ["Miso-S2S-RSS-Collector/2.0"],
+      "added": "2026-11-28"
+    },
+    {
+      "name": "SOND link checker",
+      "pattern": "^SOND-LinkCheck/",
+      "examples": ["SOND-LinkCheck/1.0 (+https://sond.com/link-check)", "SOND-LinkCheck/1.0 (+https://sond.com)"],
+      "added": "2026-11-28"
+    },
+    {
+      "name": "PodcastArchive",
+      "pattern": "^PodcastArchive/",
+      "examples": ["PodcastArchive/1.0 (research audio collection)"],
+      "added": "2026-11-28"
+    },
+    {
+      "name": "NeoLab podcast archive",
+      "pattern": "^NeoLabPodcastArchive/",
+      "examples": ["NeoLabPodcastArchive/1.0 (+https://neolab.ai/acquisition)"],
+      "added": "2026-11-28"
+    },
+    {
+      "name": "Inworld TTS data pipeline",
+      "pattern": "^InworldTTS-DataPipeline/",
+      "examples": ["InworldTTS-DataPipeline/1.0 (+research dataset collection)"],
+      "added": "2026-11-28"
+    },
+    {
+      "name": "HiddenPod",
+      "pattern": "^HiddenPod(Pipeline)?/",
+      "examples": ["HiddenPodPipeline/1.0 (audio-quality-analysis; +https://hiddenpod.com)", "HiddenPod/1.0"],
+      "added": "2026-11-28"
+    },
+    {
+      "name": "Dialt podcast fetcher",
+      "pattern": "^DialtPodcastFetcher/",
+      "examples": ["DialtPodcastFetcher/1.0 (+https://dialt.ai)"],
+      "added": "2026-11-28"
+    },
+    {
+      "name": "Taddy asset cache",
+      "pattern": "^taddy-assets/",
+      "examples": ["taddy-assets/0.1"],
+      "added": "2026-11-28"
+    },
+    {
+      "name": "PodPulse transcriber",
+      "pattern": "^PodPulse/",
+      "examples": ["PodPulse/1.0 local-parakeet"],
+      "added": "2026-11-28"
+    },
+    {
+      "name": "Podcast research scraper",
+      "pattern": "\\(podcast research;",
+      "examples": ["Mozilla/5.0 (podcast research; contact: research@example.com)"],
+      "added": "2026-11-28"
+    }
+  ],
+  "bot_keywords": ["datapipeline", "data-pipeline", "dataset collection", "linkcheck", "link-check", "rss-collector", "podcastarchive", "podcast research", "research audio"],
+  "networks": [
+    { "cidr": "159.26.100.0/24", "name": "proton-vpn-scraper", "note": "Proton VPN exit nodes posing as Overcast, May 2026." },
+    { "cidr": "38.122.42.100/32", "name": "overcast-ua-scraper-38.122.42.100", "note": "Single-IP scraper hitting the same four episodes repeatedly with an Overcast user agent, May 2026." }
+  ]
+}

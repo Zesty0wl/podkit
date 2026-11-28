@@ -6,6 +6,7 @@ import { youtubeCron } from '../integrations/youtube/cron';
 import { transcriptCron } from '../integrations/assemblyai/cron';
 import { podcastIndexCron } from '../integrations/podcastindex/cron';
 import { pruneDownloadNoise } from '../stats/counting';
+import { refreshAgentLists } from '../stats/agent-lists';
 
 type Task = { name: string; run: (env: Env, now: Date) => Promise<unknown> };
 
@@ -18,6 +19,8 @@ const EVERY_5_MIN: Task[] = [
 const HOURLY: Task[] = [
   { name: 'youtube', run: youtubeCron },
   { name: 'housekeeping', run: housekeeping },
+  // App and bot lists from GitHub: each source is checked once a day (retried after 6 hours on failure).
+  { name: 'agent-lists', run: (env, now) => refreshAgentLists(env, { now }) },
 ];
 
 async function housekeeping(env: Env): Promise<void> {

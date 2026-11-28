@@ -16,6 +16,7 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local -c ${PODKIT_CONFIG:-wrangler.jsonc}",
     "db:migrate": "wrangler d1 migrations apply DB --remote -c ${PODKIT_CONFIG:-wrangler.jsonc}",
     "podkit-import": "tsx tools/migrate/import.ts",
+    "lists:snapshot": "node tools/lists/snapshot.mjs",
     "secret:put": "wrangler secret put SECRET_KEY -c ${PODKIT_CONFIG:-wrangler.jsonc}"
   },
   "dependencies": {

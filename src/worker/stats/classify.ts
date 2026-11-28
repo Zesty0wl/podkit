@@ -1,24 +1,77 @@
 /**
  * User-agent classification: platform (app), device type, device name and bot detection.
  *
- * A faithful port of Docker PodKit's app/stats_classifier.py, so historical rows and new rows
- * group identically. Rule order matters throughout; keep it in step with the original when
- * adding apps. test/stats-classify.test.ts checks every user agent seen in the Riffology sample
- * against what the Python classifier produced.
+ * Two lists drive it, both downloaded daily by agent-lists.ts (built-in copies are the fallback):
+ *  - OPAWG's podcast user-agent lists (https://github.com/opawg/user-agents-v2): bots, apps,
+ *    libraries and devices, matched in OPAWG's recommended order (bots, then apps).
+ *  - PodKit's additions (lists/agents.json in the PodKit repo): bots OPAWG doesn't list yet,
+ *    app corrections, extra bot keywords, scraper networks, and the mapping from OPAWG app names
+ *    to PodKit's platform keys (so 'Apple Podcasts' stays 'apple' and history groups the same).
+ * Rules carried over from Docker PodKit's stats_classifier.py fill the gaps (generic players,
+ * browsers, CFNetwork/Dalvik catch-alls). test/stats-classify.test.ts checks every user agent seen
+ * in the Riffology sample against reviewed expectations.
+ *
+ * The active classifier is swapped when new lists are loaded (loadClassifier in agent-lists.ts);
+ * the exported functions always use the active one.
  */
-import { OPAWG_BOTS } from './data/opawg-bots';
-import { OPAWG_DEVICES } from './data/opawg-devices';
+import BUILTIN_OPAWG from './data/opawg.json';
+import BUILTIN_PODKIT from '../../../lists/agents.json';
 
 // ---------------------------------------------------------------------------
-// Blocked networks: forged-UA scraper sources. Requests from these count as bots.
+// List shapes
 // ---------------------------------------------------------------------------
 
-export const BLOCKED_NETWORKS: [cidr: string, label: string][] = [
-  // Proton VPN exit nodes posing as Overcast, May 2026.
-  ['159.26.100.0/24', 'proton-vpn-scraper'],
-  // Single-IP scraper hitting the same four episodes repeatedly with an Overcast UA, May 2026.
-  ['38.122.42.100/32', 'overcast-ua-scraper-38.122.42.100'],
-];
+export interface ListEntry {
+  name: string;
+  pattern: string;
+  category?: string;
+}
+
+export interface OpawgLists {
+  bots: ListEntry[];
+  apps: ListEntry[];
+  libraries: ListEntry[];
+  devices: ListEntry[];
+}
+
+export interface PodkitList {
+  schema: number;
+  updated: string;
+  /** OPAWG app name -> PodKit platform key. Unmapped apps get a key made from their name. */
+  platforms: Record<string, string>;
+  /** Apps matched before OPAWG's (for apps OPAWG doesn't know or gets wrong). */
+  apps: (ListEntry & { platform?: string })[];
+  bots: ListEntry[];
+  bot_keywords: string[];
+  networks: { cidr: string; name: string }[];
+}
+
+export const BUILTIN_OPAWG_LISTS: OpawgLists = {
+  bots: BUILTIN_OPAWG.bots,
+  apps: BUILTIN_OPAWG.apps,
+  libraries: BUILTIN_OPAWG.libraries,
+  devices: BUILTIN_OPAWG.devices,
+};
+export const BUILTIN_OPAWG_INFO = { commit: BUILTIN_OPAWG.commit, committed_at: BUILTIN_OPAWG.committed_at, fetched_at: BUILTIN_OPAWG.fetched_at };
+export const BUILTIN_PODKIT_LIST = BUILTIN_PODKIT as PodkitList;
+
+/** OPAWG writes case where it matters ("[a|A]ndroid"), so apps and libraries match case-sensitively. Bots and devices stay case-insensitive, as before. */
+export function compilePattern(pattern: string, caseInsensitive: boolean): RegExp | null {
+  try {
+    return new RegExp(pattern, caseInsensitive ? 'i' : '');
+  } catch {
+    return null;
+  }
+}
+
+/** PodKit platform key for an app name: "Pocket Casts" -> "pocket_casts". */
+export function platformKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'other';
+}
+
+// ---------------------------------------------------------------------------
+// Networks
+// ---------------------------------------------------------------------------
 
 interface ParsedCidr {
   v6: boolean;
@@ -85,15 +138,6 @@ export function cidrContains(net: ParsedCidr, ip: string): boolean {
   return !!a && a.v6 === net.v6 && (a.value & net.mask) === net.bits;
 }
 
-const BLOCKED = BLOCKED_NETWORKS.map(([c, l]) => parseCidr(c, l)).filter((x): x is ParsedCidr => !!x);
-
-/** Label of the blocked network containing `ip`, or null. */
-export function isBlockedIp(ip: string | null | undefined): string | null {
-  if (!ip) return null;
-  for (const n of BLOCKED) if (cidrContains(n, ip)) return n.label;
-  return null;
-}
-
 /**
  * Matcher for the excluded_download_ips setting: a list (or comma/newline-separated string) of
  * IPs. CIDR ranges are accepted too, which the old app did not support.
@@ -116,7 +160,7 @@ export function excludedIpMatcher(raw: unknown): (ip: string) => boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Platform
+// Rules carried over from Docker PodKit
 // ---------------------------------------------------------------------------
 
 /** Brand names stored as the user agent by old one-time imports (exact match, case-insensitive). */
@@ -150,25 +194,19 @@ function fakeWebkit(ua: string, lower: string): boolean {
   return !!m && m[1] !== '537.36';
 }
 
-/**
- * Platform key ('spotify', 'apple', 'iheart', 'web', 'other', ...), or null for agents that are
- * filtered out entirely (bots, scrapers, feed validators).
- */
-export function classifyPlatform(userAgent: string | null | undefined): string | null {
-  if (!userAgent || userAgent === '-') return 'other';
-  const ua = userAgent;
-  const l = ua.toLowerCase();
-  const short = SHORT_FORM_PLATFORMS[l.trim()];
-  if (short) return short;
-
-  if (l.trim() === 'python') return null;
-  if (has(l, ['python-requests', 'python/', 'python ', 'curl/', 'wget/', 'go-http-client', 'okhttp/', 'apache-httpclient', 'bot', 'crawler', 'spider', 'scraper'])) return null;
-  if (has(l, ['castfeedvalidator', 'blubrry', 'feedvalidator', 'podcastvalidator', 'validator', 'feedchecker', 'feedburner', 'feedpress'])) return null;
-  if (ua === 'iTMS' || ua === 'itms') return 'apple';
+/** Agents the platform classifier filters out entirely (scripts, validators, known crawlers). */
+function filteredAgent(ua: string, l: string): boolean {
+  if (l.trim() === 'python') return true;
+  if (has(l, ['python-requests', 'python/', 'python ', 'curl/', 'wget/', 'go-http-client', 'okhttp/', 'apache-httpclient', 'bot', 'crawler', 'spider', 'scraper'])) return true;
+  if (has(l, ['castfeedvalidator', 'blubrry', 'feedvalidator', 'podcastvalidator', 'validator', 'feedchecker', 'feedburner', 'feedpress'])) return true;
   // Spreaker's crawler uses Mac OS X 10.9.5 (2013).
-  if (l.includes('mac os x 10_9_5') || l.includes('mac os x 10.9.5')) return null;
-  if (fakeWebkit(ua, l)) return null;
+  if (l.includes('mac os x 10_9_5') || l.includes('mac os x 10.9.5')) return true;
+  return fakeWebkit(ua, l);
+}
 
+/** Apps OPAWG doesn't name, generic players, browsers and the CFNetwork/Dalvik catch-alls. */
+function fallbackPlatform(ua: string, l: string): string {
+  if (ua === 'iTMS' || ua === 'itms') return 'apple';
   if (l.includes('spotify')) return 'spotify';
   if (l.includes('deezer')) return 'deezer';
   // These use CFNetwork, so they come before the Apple catch-all.
@@ -183,7 +221,7 @@ export function classifyPlatform(userAgent: string | null | undefined): string |
   if (/^samsung;hw-/.test(l)) return 'smart_speaker';
   if (has(l, ['roku', 'vizio', 'smarttv', 'bravia', 'aftt build', 'crkey', 'chromecast']) || /^samsung;(un|qn|ue)/.test(l)) return 'smart_tv';
   if (
-    ua === 'iTMS' || l.includes('itms') || l.includes('podcasts/') || ua.startsWith('atc/') ||
+    l.includes('itms') || l.includes('podcasts/') || ua.startsWith('atc/') ||
     l.includes('itunes/') || l.includes('cfnetwork') || l.includes('applecoremedia') || l.includes('ios webview')
   ) return 'apple';
   if (l.includes('ivoox')) return 'ivoox';
@@ -220,10 +258,7 @@ export function classifyPlatform(userAgent: string | null | undefined): string |
   return 'other';
 }
 
-// ---------------------------------------------------------------------------
-// Device type: 'Mobile' | 'Computer' | 'Smart Speaker' | 'Smart TV' | 'unknown'
-// ---------------------------------------------------------------------------
-
+/** Device type: 'Mobile' | 'Computer' | 'Smart Speaker' | 'Smart TV' | 'unknown'. */
 export function classifyDevice(userAgent: string | null | undefined): string {
   if (!userAgent || userAgent === '-') return 'unknown';
   const ua = userAgent;
@@ -250,15 +285,7 @@ export function classifyDevice(userAgent: string | null | undefined): string {
   return 'unknown';
 }
 
-// ---------------------------------------------------------------------------
-// Device name (OPAWG devices list): 'iPhone', 'Android Phone', 'Mac', 'Windows', ...
-// ---------------------------------------------------------------------------
-
-const DEVICE_PATTERNS = OPAWG_DEVICES.map((e) => ({
-  name: e.name,
-  re: new RegExp(e.pattern, 'i'),
-}));
-
+/** OPAWG device names -> the shorter names PodKit has always shown. */
 const DEVICE_NAMES: Record<string, string> = {
   'Apple HomePod': 'HomePod',
   'Apple iPad': 'iPad',
@@ -282,27 +309,6 @@ const DEVICE_NAMES: Record<string, string> = {
   'Other Mobile Device': 'Unknown Mobile Device',
 };
 
-export function classifyDeviceName(userAgent: string | null | undefined): string {
-  if (!userAgent || userAgent === '-') return 'Unknown';
-  const l = userAgent.toLowerCase();
-  if (l.includes('linux') && !l.includes('android')) return 'Linux';
-  if (l.includes('musicbee')) return 'Windows';
-  for (const p of DEVICE_PATTERNS) if (p.re.test(userAgent)) return DEVICE_NAMES[p.name] ?? p.name;
-  return 'Unknown';
-}
-
-// ---------------------------------------------------------------------------
-// Bots
-// ---------------------------------------------------------------------------
-
-const BOT_PATTERNS = OPAWG_BOTS.flatMap((e) => {
-  try {
-    return [{ name: e.name || 'Unknown Bot', re: new RegExp(e.pattern, 'i') }];
-  } catch {
-    return [];
-  }
-});
-
 const BOT_KEYWORDS = [
   'bot', 'crawler', 'spider', 'scraper',
   'curl', 'wget', 'python-requests', 'python-urllib', 'python/', 'python-httpx',
@@ -314,40 +320,8 @@ const BOT_KEYWORDS = [
 ];
 const BOT_EXCEPTIONS = ['facebook', 'twitter', 'meta-externalagent', 'spotify', 'podcasts/', 'podcastaddict', 'antennapod'];
 
-export function isBot(userAgent: string | null | undefined): boolean {
-  if (!userAgent || userAgent === '-') return false;
-  const ua = userAgent;
-  const l = ua.toLowerCase();
-  // Apple Podcasts on watchOS; OPAWG flags it, but it is a listener.
-  if (l.includes('atc/') || l.includes('watchos/')) return false;
-  if (l.trim() === 'python') return true;
-  if (fakeWebkit(ua, l)) return true;
-  for (const p of BOT_PATTERNS) if (p.re.test(ua)) return true;
-  if (has(l, BOT_EXCEPTIONS)) return false;
-  return has(l, BOT_KEYWORDS);
-}
-
-/** OPAWG name of the bot, or null. */
-export function botName(userAgent: string | null | undefined): string | null {
-  if (!userAgent || userAgent === '-') return null;
-  for (const p of BOT_PATTERNS) if (p.re.test(userAgent)) return p.name;
-  return null;
-}
-
-/**
- * Should this request be left out of the counts? True for bots, crawlers, validators, requests
- * without a user agent, and blocked networks. Returns the reason label, or null to count it.
- */
-export function skipReason(userAgent: string | null | undefined, ip?: string | null): string | null {
-  if (!userAgent || userAgent === '-') return 'No user agent';
-  const blocked = isBlockedIp(ip);
-  if (blocked) return `Blocked network (${blocked})`;
-  if (classifyPlatform(userAgent) === null || isBot(userAgent)) return botName(userAgent) ?? 'Unknown Bot';
-  return null;
-}
-
 // ---------------------------------------------------------------------------
-// Labels and colour slots
+// Labels
 // ---------------------------------------------------------------------------
 
 const PLATFORM_NAMES: Record<string, string> = {
@@ -398,11 +372,189 @@ const PLATFORM_NAMES: Record<string, string> = {
   other_apps: 'Other',
 };
 
-export function platformLabel(key: string | null | undefined): string {
-  const k = key || 'unknown';
-  if (k.startsWith('web_')) return `Web: ${k.slice(4)}`;
-  return PLATFORM_NAMES[k] ?? k.charAt(0).toUpperCase() + k.slice(1);
+// ---------------------------------------------------------------------------
+// The classifier
+// ---------------------------------------------------------------------------
+
+interface Rule {
+  name: string;
+  re: RegExp;
+  key?: string;
 }
+
+export interface Classification {
+  platform: string | null;
+  deviceType: string;
+  deviceName: string;
+  bot: boolean;
+  botName: string | null;
+}
+
+const MEMO_MAX = 2000;
+
+export class Classifier {
+  readonly version: string;
+  private readonly podkitApps: Rule[];
+  private readonly opawgApps: Rule[];
+  private readonly bots: Rule[];
+  private readonly devices: Rule[];
+  private readonly keywords: string[];
+  private readonly networks: ParsedCidr[];
+  private readonly labels = new Map<string, string>();
+  private readonly memo = new Map<string, Classification>();
+
+  constructor(opawg: OpawgLists, podkit: PodkitList, version = 'built-in') {
+    this.version = version;
+    const rules = (entries: ListEntry[], ci: boolean, key?: (e: ListEntry) => string | undefined): Rule[] =>
+      entries.flatMap((e) => {
+        const re = compilePattern(e.pattern, ci);
+        return re ? [{ name: e.name || 'Unknown', re, key: key?.(e) }] : [];
+      });
+    const mapped = podkit.platforms ?? {};
+    this.podkitApps = rules(podkit.apps ?? [], false, (e) => (e as { platform?: string }).platform || mapped[e.name] || platformKey(e.name));
+    this.opawgApps = rules(opawg.apps, false, (e) => mapped[e.name] || platformKey(e.name));
+    // Bot names in priority order: PodKit's own, then OPAWG's bots, then libraries OPAWG marks as bots.
+    this.bots = [
+      ...rules(podkit.bots ?? [], true),
+      ...rules(opawg.bots, true),
+      ...rules(opawg.libraries.filter((e) => e.category === 'bot'), false),
+    ];
+    this.devices = rules(opawg.devices, true);
+    this.keywords = [...BOT_KEYWORDS, ...(podkit.bot_keywords ?? []).map((k) => k.toLowerCase()).filter(Boolean)];
+    this.networks = (podkit.networks ?? []).map((n) => parseCidr(n.cidr, n.name)).filter((x): x is ParsedCidr => !!x);
+    for (const r of [...this.opawgApps, ...this.podkitApps]) if (r.key && !PLATFORM_NAMES[r.key]) this.labels.set(r.key, r.name);
+  }
+
+  /** Everything about one user agent (memoised per classifier). */
+  classify(userAgent: string | null | undefined): Classification {
+    const ua = userAgent ?? '';
+    const hit = this.memo.get(ua);
+    if (hit) return hit;
+    const botName = this.matchBot(ua);
+    const result: Classification = {
+      platform: this.platform(ua),
+      deviceType: classifyDevice(ua),
+      deviceName: this.deviceName(ua),
+      bot: this.isBot(ua, botName),
+      botName,
+    };
+    if (this.memo.size >= MEMO_MAX) this.memo.delete(this.memo.keys().next().value!);
+    this.memo.set(ua, result);
+    return result;
+  }
+
+  /**
+   * Platform key ('spotify', 'apple', 'iheart', 'web', 'other', ...), or null for agents that are
+   * filtered out entirely (scripts, crawlers, feed validators).
+   */
+  platform(ua: string): string | null {
+    if (!ua || ua === '-') return 'other';
+    const l = ua.toLowerCase();
+    const short = SHORT_FORM_PLATFORMS[l.trim()];
+    if (short) return short;
+    if (filteredAgent(ua, l)) return null;
+    for (const r of this.podkitApps) if (r.re.test(ua)) return r.key!;
+    for (const r of this.opawgApps) if (r.re.test(ua)) return r.key!;
+    return fallbackPlatform(ua, l);
+  }
+
+  private matchBot(ua: string): string | null {
+    if (!ua || ua === '-') return null;
+    for (const r of this.bots) if (r.re.test(ua)) return r.name;
+    return null;
+  }
+
+  isBot(ua: string, botName = this.matchBot(ua)): boolean {
+    if (!ua || ua === '-') return false;
+    const l = ua.toLowerCase();
+    // Apple Podcasts on watchOS; OPAWG flags it, but it is a listener.
+    if (l.includes('atc/') || l.includes('watchos/')) return false;
+    if (l.trim() === 'python') return true;
+    if (fakeWebkit(ua, l)) return true;
+    if (botName) return true;
+    if (has(l, BOT_EXCEPTIONS)) return false;
+    return has(l, this.keywords);
+  }
+
+  botName(ua: string): string | null {
+    return this.classify(ua).botName;
+  }
+
+  deviceName(ua: string): string {
+    if (!ua || ua === '-') return 'Unknown';
+    const l = ua.toLowerCase();
+    if (l.includes('linux') && !l.includes('android')) return 'Linux';
+    if (l.includes('musicbee')) return 'Windows';
+    for (const r of this.devices) if (r.re.test(ua)) return DEVICE_NAMES[r.name] ?? r.name;
+    return 'Unknown';
+  }
+
+  blockedNetwork(ip: string | null | undefined): string | null {
+    if (!ip) return null;
+    for (const n of this.networks) if (cidrContains(n, ip)) return n.label;
+    return null;
+  }
+
+  /**
+   * Should this request be left out of the counts? True for bots, crawlers, validators, requests
+   * without a user agent, and blocked networks. Returns the reason label, or null to count it.
+   */
+  skipReason(ua: string | null | undefined, ip?: string | null): string | null {
+    if (!ua || ua === '-') return 'No user agent';
+    const blocked = this.blockedNetwork(ip);
+    if (blocked) return `Blocked network (${blocked})`;
+    const c = this.classify(ua);
+    if (c.platform === null || c.bot) return c.botName ?? 'Unknown Bot';
+    return null;
+  }
+
+  label(key: string | null | undefined): string {
+    const k = key || 'unknown';
+    if (k.startsWith('web_')) return `Web: ${k.slice(4)}`;
+    return PLATFORM_NAMES[k] ?? this.labels.get(k) ?? k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, ' ');
+  }
+}
+
+/** Version label of the built-in lists (agent-lists.ts builds the same form from stored versions). */
+export const BUILTIN_VERSION = 'opawg:built-in|podkit:built-in';
+
+let builtin: Classifier | null = null;
+/** The classifier made from the built-in lists. */
+export function builtinClassifier(): Classifier {
+  return (builtin ??= new Classifier(BUILTIN_OPAWG_LISTS, BUILTIN_PODKIT_LIST, BUILTIN_VERSION));
+}
+
+// Isolate-wide configuration (the current lists), not request state: swapped by loadClassifier.
+let active: Classifier | null = null;
+export function activeClassifier(): Classifier {
+  return active ?? builtinClassifier();
+}
+export function setActiveClassifier(c: Classifier | null): void {
+  active = c;
+}
+
+// ---------------------------------------------------------------------------
+// Function API (uses the active classifier)
+// ---------------------------------------------------------------------------
+
+export const classifyPlatform = (ua: string | null | undefined): string | null => activeClassifier().classify(ua).platform;
+export const classifyDeviceName = (ua: string | null | undefined): string => activeClassifier().classify(ua).deviceName;
+export const isBot = (ua: string | null | undefined): boolean => activeClassifier().classify(ua).bot;
+/** Name of the matched bot list entry, or null. */
+export const botName = (ua: string | null | undefined): string | null => activeClassifier().classify(ua).botName;
+export const isBlockedIp = (ip: string | null | undefined): string | null => activeClassifier().blockedNetwork(ip);
+export const skipReason = (ua: string | null | undefined, ip?: string | null): string | null => activeClassifier().skipReason(ua, ip);
+export const platformLabel = (key: string | null | undefined): string => activeClassifier().label(key);
+
+/** Everything the counting pipeline needs from a user agent, in one call. */
+export function classifyUserAgent(userAgent: string) {
+  const c = activeClassifier().classify(userAgent);
+  return { platform: c.platform, deviceType: c.deviceType, deviceName: c.deviceName };
+}
+
+// ---------------------------------------------------------------------------
+// Colour slots
+// ---------------------------------------------------------------------------
 
 /** Platforms with a fixed colour slot (1-6); everything else is "Other" (slot 0). */
 export const PLATFORM_SLOTS = ['iheart', 'youtube', 'spotify', 'web', 'apple', 'overcast'] as const;
@@ -411,13 +563,4 @@ export const OTHER_PLATFORMS = 'other_apps';
 export function platformSlot(key: string): number {
   const i = (PLATFORM_SLOTS as readonly string[]).indexOf(key);
   return i >= 0 ? i + 1 : 0;
-}
-
-/** Everything the counting pipeline needs from a user agent, in one call. */
-export function classifyUserAgent(userAgent: string) {
-  return {
-    platform: classifyPlatform(userAgent),
-    deviceType: classifyDevice(userAgent),
-    deviceName: classifyDeviceName(userAgent),
-  };
 }

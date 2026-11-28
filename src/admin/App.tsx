@@ -29,6 +29,7 @@ import {
   RssIcon,
   SearchIcon,
   ShareAndroidIcon,
+  ShieldCheckIcon,
   SignOutIcon,
   SunIcon,
   ThreeBarsIcon,
@@ -62,6 +63,7 @@ const ICONS: Record<string, ComponentType<{ className?: string; size?: number }>
   Users: PeopleIcon,
   ListBullets: PulseIcon,
   Archive: ArchiveIcon,
+  ShieldCheck: ShieldCheckIcon,
 };
 
 function findRoute(pathname: string): { route: RouteDef; params: Record<string, string> } | null {

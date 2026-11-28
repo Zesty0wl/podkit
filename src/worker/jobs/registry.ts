@@ -6,6 +6,7 @@ import { fetchAudioJob } from '../api/jobs';
 import { importFeedJob } from '../api/import-feed';
 import { youtubeSyncJob } from '../integrations/youtube/jobs';
 import { socialPublishJob, socialGenerateJob } from '../integrations/social/jobs';
+import { reclassifyJob } from '../stats/reclassify';
 
 export const JOB_HANDLERS: Record<string, JobHandler> = {
   transcribe: transcribeJob,
@@ -15,4 +16,5 @@ export const JOB_HANDLERS: Record<string, JobHandler> = {
   youtube_sync: youtubeSyncJob,
   social_publish: socialPublishJob,
   social_generate: socialGenerateJob,
+  reclassify_downloads: reclassifyJob,
 };

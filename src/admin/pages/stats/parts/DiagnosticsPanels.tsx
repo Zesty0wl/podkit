@@ -40,8 +40,10 @@ function Pipeline() {
         <SeriesChart height={220} ariaLabel="Requests per day by how they were counted" labels={data.days.map((d) => d.date)} xLabel={(l) => day(l)} tooltipTitle={(i) => dayLong(data.days[i].date)} series={series} />
         <Legend items={series.map((s) => ({ label: s.name, color: s.color, value: n(s.data.reduce((a, b) => a + (b ?? 0), 0)) }))} />
         <p className="mt-4 text-sm text-kumo-subtle">
-          A request counts as a listen once per episode, IP address and app per day. Repeats are duplicates; bots (OPAWG list and known scrapers), 2-byte probes and excluded IPs are recorded but never counted.{' '}
+          A request counts as a listen once per episode, IP address and app per day. Repeats are duplicates; bots (OPAWG's and PodKit's lists, updated daily), 2-byte probes and excluded IPs are recorded but never counted.{' '}
           <Link href="/admin/stats/downloads" className="font-medium text-kumo-link hover:underline">Open the download log</Link>
+          {' · '}
+          <Link href="/admin/apps-and-bots" className="font-medium text-kumo-link hover:underline">Apps and bots</Link>
         </p>
       </div>
       <div className="min-w-0">

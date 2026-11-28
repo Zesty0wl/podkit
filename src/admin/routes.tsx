@@ -38,6 +38,7 @@ export const ROUTES: RouteDef[] = [
   { path: '/admin/stats', component: p(() => import('./pages/stats/Explorer')), role: 'report' },
   { path: '/admin/stats/episodes/:slug', component: p(() => import('./pages/stats/EpisodeStats')), role: 'report' },
   { path: '/admin/stats/downloads', component: p(() => import('./pages/stats/DownloadLog')), role: 'report' },
+  { path: '/admin/apps-and-bots', component: p(() => import('./pages/stats/AppsAndBots')), role: 'report' },
 
   // AI, transcription, MCP
   { path: '/admin/zen', component: p(() => import('./pages/zen/ZenDashboard')), role: 'editor' },
@@ -100,6 +101,7 @@ export const NAV: NavGroup[] = [
     items: [
       { label: 'Users', href: '/admin/users', icon: 'Users', role: 'admin' },
       { label: 'Activity', href: '/admin/activity', icon: 'ListBullets', role: 'report' },
+      { label: 'Apps and bots', href: '/admin/apps-and-bots', icon: 'ShieldCheck', role: 'report' },
       { label: 'Backup', href: '/admin/backup', icon: 'Archive', role: 'admin' },
     ],
   },

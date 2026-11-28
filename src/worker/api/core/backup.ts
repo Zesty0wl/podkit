@@ -12,7 +12,7 @@ import { streamToR2 } from './r2-stream';
 
 export const BACKUP_PREFIX = 'backups/';
 /** Tables that are session state or transient and are never backed up or restored. */
-const SKIP = new Set(['sessions', 'user_tokens', 'uploads', 'upload_parts', 'login_attempts', 'jobs', 'd1_migrations']);
+const SKIP = new Set(['sessions', 'user_tokens', 'uploads', 'upload_parts', 'login_attempts', 'jobs', 'd1_migrations', 'agent_lists']);
 const PAGE = 1000;
 const CHUNK_BYTES = 800_000;
 

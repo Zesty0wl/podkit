@@ -10,7 +10,9 @@ Cloudflare's network.
   scheduled publishing, feed redirects and `itunes:new-feed-url` for moving hosts.
 - **Fast media delivery** from R2, with range requests for seeking.
 - **Listener analytics** built in:
-  - IAB-style counting of unique downloads, with bot filtering based on the OPAWG lists.
+  - IAB-style counting of unique downloads, with app recognition and bot filtering from the
+    OPAWG podcast lists plus PodKit's own additions, both updated daily from GitHub. The *Apps and
+    bots* page shows when they were last checked and can re-apply new lists to past downloads.
   - Platforms and devices, countries and cities.
   - Launch curves, an episode heat table and a stats explorer.
   - Optional YouTube views counted alongside the audio downloads.
