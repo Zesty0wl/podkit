@@ -2,19 +2,23 @@
  * Raw log tools (admins, including read-only admin tokens).
  *
  * The Docker version read nginx and container log files. Here the same tools read D1:
- *   get_download_log    every logged media request (`downloads`), with listener IPs masked
+ *   get_download_log    every logged media request (`downloads`), with listener IDs instead of IPs
  *   get_processor_log   how each request was counted (listen, duplicate, bot, metadata, filtered)
  *   get_container_logs  the app activity log (`events`): jobs, syncs, social posting, MCP calls, errors
  */
 import { all, type SqlValue } from '../../lib/db';
-import { ipHash, maskIp, maskIpsInText, parseDateTime, clampInt, type ToolContext } from '../context';
+import { logEvent } from '../../lib/events';
+import { maskIpsInText, parseDateTime, clampInt, type ToolContext } from '../context';
 import { ToolError, type ToolDef } from '../registry';
+import { IP_RETENTION_HOURS, ipCutoff, listenerLabel, parseListener } from '../../stats/privacy';
 
 const MAX_LINES = 1000;
-const LISTENER_SCAN = 20_000;
-const IP_NOTE =
-  'Public IPs are masked as network.x#hash; the hash is stable per address, so pass it as listener to follow one ' +
-  'listener. include_full_ips shows real addresses (personal data).';
+const LISTENER_NOTE =
+  'Each request shows a listener ID (L- and 12 hex characters): a keyed hash of IP address + user agent, stable ' +
+  'for this deployment, so pass it as listener to follow one listener. IP addresses are deleted ' +
+  `${IP_RETENTION_HOURS} hours after the request; include_full_ips adds the address of requests younger than that ` +
+  '(personal data: only for investigating misuse, and every such read is recorded in the activity log).';
+const EVENTS_IP_NOTE = 'Public IP addresses in the activity log are masked as IP- and a keyed hash; include_full_ips shows them.';
 
 function like(s: string): string {
   return `%${s.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
@@ -26,19 +30,6 @@ async function window(ctx: ToolContext, args: Record<string, unknown>): Promise<
     since: args.since ? parseDateTime(args.since, 'since', tz) : null,
     until: args.until ? parseDateTime(args.until, 'until', tz) : null,
   };
-}
-
-/** Addresses whose masked hash matches `listener` (scans the most recent distinct addresses). */
-async function ipsForListener(ctx: ToolContext, listener: string, since: string | null): Promise<string[]> {
-  const rows = await all<{ ip: string }>(
-    ctx.db,
-    `SELECT DISTINCT ip FROM downloads WHERE ip != '' ${since ? 'AND ts >= ?' : ''} ORDER BY ip LIMIT ?`,
-    ...(since ? [since] : []),
-    LISTENER_SCAN,
-  );
-  const out: string[] = [];
-  for (const r of rows) if ((await ipHash(r.ip, ctx.env.SECRET_KEY)) === listener) out.push(r.ip);
-  return out;
 }
 
 function category(r: { is_unique: number; is_bot: number; is_metadata: number; episode_id: number | null }): string {
@@ -58,8 +49,10 @@ const CATEGORY_SQL: Record<string, string> = {
 };
 
 type DownloadRow = {
+  id: number;
   ts: string;
   ip: string;
+  listener: string;
   source: string;
   episode_id: number | null;
   episode_slug: string | null;
@@ -89,18 +82,18 @@ export const logTools: ToolDef[] = [
   {
     name: 'get_download_log',
     description:
-      'Raw media request log, newest first: one entry per audio request with time (UTC), listener IP, file, app, ' +
+      'Raw media request log, newest first: one entry per audio request with time (UTC), listener ID, file, app, ' +
       'user agent, referrer, byte range, network and how it was counted. Use it to investigate odd download ' +
-      'patterns, unknown apps or suspected bots. ' + IP_NOTE,
+      'patterns, unknown apps or suspected bots. ' + LISTENER_NOTE,
     properties: {
       lines: { type: 'integer', minimum: 1, maximum: MAX_LINES, description: 'Default 100' },
-      search: { type: 'string', description: 'Case-insensitive text to match in the file, episode, user agent, referrer, app, place, network or IP' },
-      listener: { type: 'string', description: 'The 8-character hash after # in a masked IP' },
+      search: { type: 'string', description: 'Case-insensitive text to match in the file, episode, user agent, referrer, app, place or network owner (not IP addresses)' },
+      listener: { type: 'string', description: 'A listener ID such as L-3f9a2c1e04b7' },
       since: { type: 'string', description: "ISO date-time; only requests at or after it (show's timezone unless an offset is given)" },
       until: { type: 'string', description: 'ISO date-time; only requests at or before it' },
       source: { type: 'string', enum: ['media', 'youtube', 'all'], description: 'media (default) = audio requests; youtube = imported YouTube view rows' },
       exclude_bots: { type: 'boolean' },
-      include_full_ips: { type: 'boolean' },
+      include_full_ips: { type: 'boolean', description: `Add the IP address of requests from the last ${IP_RETENTION_HOURS} hours (recorded in the activity log)` },
     },
     access: 'logs',
     handler: async (args, ctx) => {
@@ -123,24 +116,22 @@ export const logTools: ToolDef[] = [
       }
       if (args.exclude_bots) where.push('is_bot = 0');
       let search = String(args.search ?? '').trim();
-      let listener = String(args.listener ?? '').trim().replace(/^#/, '');
-      // A pasted masked IP ("86.25.116.x#3f9a2c1e") means "this listener".
-      const masked = /#([0-9a-f]{8})$/.exec(search);
-      if (masked && !listener) {
-        listener = masked[1];
+      let listenerArg = String(args.listener ?? '').trim();
+      // A pasted listener ID in the search box means "this listener".
+      if (!listenerArg && parseListener(search)) {
+        listenerArg = search;
         search = '';
       }
       if (search) {
-        const cols = ['filename', 'episode_slug', 'user_agent', 'referrer', 'platform', 'device_name', 'country_name', 'city', 'as_org', 'ip'];
+        const cols = ['filename', 'episode_slug', 'user_agent', 'referrer', 'platform', 'device_name', 'country_name', 'city', 'as_org'];
         where.push(`(${cols.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ')})`);
         params.push(...cols.map(() => like(search)));
       }
-      if (listener) {
-        if (!/^[0-9a-f]{8}$/i.test(listener)) throw new ToolError('listener must be the 8-character hash after # in a masked IP');
-        const ips = await ipsForListener(ctx, listener.toLowerCase(), since);
-        if (!ips.length) return { entries: [], returned: 0, ips_masked: !args.include_full_ips, note: 'No recent requests from that listener.' };
-        where.push(`ip IN (${ips.map(() => '?').join(',')})`);
-        params.push(...ips);
+      if (listenerArg) {
+        const listener = parseListener(listenerArg);
+        if (!listener) throw new ToolError('listener must be a listener ID such as L-3f9a2c1e04b7');
+        where.push('listener = ?');
+        params.push(listener);
       }
       const rows = await all<DownloadRow>(
         ctx.db,
@@ -149,11 +140,15 @@ export const logTools: ToolDef[] = [
         limit,
       );
       const full = !!args.include_full_ips;
-      const secret = ctx.env.SECRET_KEY;
-      const entries = await Promise.all(
-        rows.map(async (r) => ({
+      const cutoff = ipCutoff();
+      let revealed = 0;
+      const entries = rows.map((r) => {
+        const held = full && r.source === 'media' && !!r.ip && r.ts >= cutoff;
+        if (held) revealed++;
+        return {
           ts: r.ts,
-          ip: full ? r.ip : await maskIp(r.ip, secret),
+          listener: listenerLabel(r.listener) || null,
+          ...(full ? { ip: held ? r.ip : null } : {}),
           source: r.source,
           episode: r.episode_slug,
           file: r.filename,
@@ -170,14 +165,23 @@ export const logTools: ToolDef[] = [
           counted_as: category(r),
           complete: !!r.is_complete,
           views: r.views,
-        })),
-      );
-      if (full) console.log(JSON.stringify({ source: 'mcp', message: `${ctx.user.username} read the download log with full IPs` }));
+        };
+      });
+      if (revealed) {
+        const ids = [...new Set(rows.filter((r) => r.ip && r.ts >= cutoff).map((r) => listenerLabel(r.listener)).filter(Boolean))];
+        await logEvent(ctx.db, 'privacy', `${ctx.user.username} read ${revealed} IP address${revealed === 1 ? '' : 'es'} in the download log through MCP`, {
+          level: 'warn',
+          data: { listeners: ids.slice(0, 50), requests: revealed },
+          userId: ctx.user.id,
+        });
+      }
       return {
         entries,
         returned: entries.length,
-        ips_masked: !full,
-        note: 'Times are UTC. Download rows are kept indefinitely; they are the source of every stats figure.',
+        ips_included: revealed,
+        note:
+          'Times are UTC. Download rows are kept indefinitely; they are the source of every stats figure. ' +
+          `IP addresses are deleted ${IP_RETENTION_HOURS} hours after the request${full ? '; older entries show ip: null' : ''}.`,
       };
     },
   },
@@ -230,7 +234,7 @@ export const logTools: ToolDef[] = [
     name: 'get_container_logs',
     description:
       "PodKit's activity log, newest first: background jobs (audio downloads, transcription, AI, imports), YouTube " +
-      'syncs, social posting, MCP changes, sign-ins, warnings and errors. ' + IP_NOTE,
+      'syncs, social posting, MCP changes, sign-ins, warnings and errors. ' + EVENTS_IP_NOTE,
     properties: {
       lines: { type: 'integer', minimum: 1, maximum: MAX_LINES, description: 'Default 200' },
       search: { type: 'string', description: 'Case-insensitive text, e.g. "error", "youtube", an episode title' },

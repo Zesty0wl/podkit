@@ -230,7 +230,7 @@ describe('YouTube sync', () => {
     expect(rows.reduce((n, x) => n + Number(x.views), 0)).toBe(53);
     expect(rows.length).toBeLessThan(53);
     for (const x of rows) {
-      expect(x).toMatchObject({ platform: 'youtube', filename: 'youtube:vid1', ip: 'youtube', user_agent: 'YouTube', device_name: 'YouTube', is_unique: 1, episode_id: 1, episode_guid: 'guid-1', episode_slug: 'riff001' });
+      expect(x).toMatchObject({ platform: 'youtube', filename: 'youtube:vid1', ip: '', listener: 'youtube', network: '', user_agent: 'YouTube', device_name: 'YouTube', is_unique: 1, episode_id: 1, episode_guid: 'guid-1', episode_slug: 'riff001' });
     }
     const perDay = await all<{ date: string; n: number }>(env.DB, `SELECT date, SUM(views) AS n FROM downloads WHERE source = 'youtube' GROUP BY date ORDER BY date`);
     expect(perDay).toEqual([

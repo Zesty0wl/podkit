@@ -206,7 +206,7 @@ function CreateTokenDialog({
               onCheckedChange={(c: boolean) => setReadOnly(!!c)}
             />
             {readOnly && ownerUser?.role === 'admin' && (
-              <p className="text-sm text-kumo-subtle">A read-only admin token can still read the raw logs, which include listener IPs (masked unless asked for).</p>
+              <p className="text-sm text-kumo-subtle">A read-only admin token can still read the raw logs. They show listener IDs; IP addresses from the last 24 hours are included only when asked for, and each such read is recorded in the activity log.</p>
             )}
             {error && <Banner variant="error" title="Couldn't create the token" description={error} />}
             <div className="flex justify-end gap-2">

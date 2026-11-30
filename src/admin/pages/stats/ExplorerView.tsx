@@ -300,9 +300,9 @@ export default function ExplorerView({ locked }: { locked?: LockedEpisode }) {
 
           {data.events ? (
             <>
-              <SectionTitle sub="Newest first, up to 500. Listener IDs are masked; the same listener keeps the same ID. YouTube views have no time of day.">Individual downloads</SectionTitle>
+              <SectionTitle sub="Newest first, up to 500. Each listener has an ID made from their IP address and app, and keeps it; IP addresses are not shown. YouTube views have no time of day.">Individual downloads</SectionTitle>
               <Card pad={false} title={`${n(data.events.length)} counted download${data.events.length === 1 ? '' : 's'}`}>
-                <EventsTable events={data.events} timezone={data.timezone} showDate={data.filters.days > 1} />
+                <EventsTable events={data.events} timezone={data.timezone} showDate={data.filters.days > 1} canRevealIp={data.can_reveal_ip} />
               </Card>
             </>
           ) : (

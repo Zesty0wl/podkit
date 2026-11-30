@@ -14,13 +14,16 @@
  *     (The lists are refreshed daily: see agent-lists.ts.)
  *  4. bytes=0-1 metadata probes (start 0, end <= 1)            -> metadata, not counted.
  *  5. Otherwise the row counts (is_unique = 1) when the file belongs to an episode and no
- *     counted row exists for the same episode + IP + user agent on the same day (the show's
- *     timezone). Anything else is a duplicate.
+ *     counted row exists for the same episode + listener on the same day (the show's timezone).
+ *     The listener ID is a keyed hash of IP + user agent (privacy.ts), so this is the same rule
+ *     as "same IP and user agent". Anything else is a duplicate.
+ *  Each row also stores the listener ID and a coarse network; the raw IP is blanked after 24
+ *  hours by the scrub (scrub.ts).
  *  is_complete: at least 90% of the file in this request.
  *
  * Cost per counted request: at most one indexed read (episode + settings, cached per isolate for
  * a minute), a tiny list-version read every few minutes per isolate, and one write, an INSERT whose dedupe check is an indexed sub-select
- * (idx_downloads_dedupe), so it is atomic without a transaction.
+ * (idx_downloads_listener), so it is atomic without a transaction.
  */
 import { zonedParts, toIso } from '../lib/time';
 import { isPublished, type Episode } from '../lib/podcast';
@@ -28,6 +31,7 @@ import { classifyUserAgent, excludedIpMatcher, skipReason } from './classify';
 import { loadClassifier } from './agent-lists';
 import { countryName } from './countries';
 import { loggedRange } from '../media/range';
+import { listenerHash, networkOf } from './privacy';
 
 export interface MediaHit {
   /** R2 key of the file (path after /media/). */
@@ -42,6 +46,8 @@ export interface MediaHit {
   now?: Date;
   /** The admin console playing the file (`?preview=1`): never recorded. */
   preview?: boolean;
+  /** The deployment's SECRET_KEY (keys the listener ID). */
+  secret: string;
 }
 
 export type DownloadCategory = 'listen' | 'duplicate' | 'bot' | 'metadata' | 'filtered';
@@ -133,14 +139,14 @@ const INSERT_SQL = `INSERT INTO downloads (
     country_code, country_name, region, city, asn, as_org,
     user_agent, referrer, platform, device_type, device_name,
     bytes_start, bytes_end, bytes_total, bytes_downloaded,
-    is_unique, is_complete, is_metadata, is_bot, is_filtered, bot_name, source, views)
+    is_unique, is_complete, is_metadata, is_bot, is_filtered, bot_name, source, views, listener, network)
   SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
          ?20, ?21, ?22, ?23,
          CASE WHEN ?24 = 1 AND NOT EXISTS (
                 SELECT 1 FROM downloads
-                 WHERE ip = ?8 AND episode_id = ?4 AND date = ?2 AND user_agent = ?15 AND is_unique = 1)
+                 WHERE listener = ?30 AND episode_id = ?4 AND date = ?2 AND is_unique = 1)
               THEN 1 ELSE 0 END,
-         ?25, ?26, ?27, ?28, ?29, 'media', 1
+         ?25, ?26, ?27, ?28, ?29, 'media', 1, ?30, ?31
   RETURNING is_unique`;
 
 /**
@@ -170,6 +176,7 @@ export async function recordDownload(db: D1Database, hit: MediaHit): Promise<Rec
     const candidate = !filtered && !bot && !metadata && !!ctx.episode;
     const cf = hit.cf ?? {};
     const cc = typeof cf.country === 'string' ? cf.country.toUpperCase() : '';
+    const listener = await listenerHash(hit.ip, ua, hit.secret);
 
     const row = await db
       .prepare(INSERT_SQL)
@@ -185,6 +192,7 @@ export async function recordDownload(db: D1Database, hit: MediaHit): Promise<Rec
         candidate ? 1 : 0,
         total > 0 && downloaded >= total * 0.9 ? 1 : 0,
         metadata ? 1 : 0, bot ? 1 : 0, filtered ? 1 : 0, skip ?? '',
+        listener, networkOf(hit.ip),
       )
       .first<{ is_unique: number }>();
 

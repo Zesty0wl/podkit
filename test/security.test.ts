@@ -8,7 +8,8 @@ import { deleteUnusedMedia, freshKey } from '../src/worker/api/core/episodes';
 import { readCapped } from '../src/worker/api/core/r2-stream';
 import { prepareArtwork } from '../src/worker/integrations/social/service';
 import { issueToken } from '../src/worker/mcp/tokens';
-import { ipHash } from '../src/worker/stats/privacy';
+import { listenerHash, listenerLabel } from '../src/worker/stats/privacy';
+import { scrubAll } from '../src/worker/stats/scrub';
 import { getEpisode, getPodcast } from '../src/worker/lib/podcast';
 import { sanitizeHtml } from '../src/worker/site/sanitize';
 import { safeUrl } from '../src/worker/site/text';
@@ -194,28 +195,94 @@ describe('security regressions (API)', () => {
     expect(freshKey('audio/', 'riff-1', 'mp3')).not.toBe(freshKey('audio/', 'riff-1', 'mp3'));
   });
 
-  it('never lets a report user recover listener IPs (finding 3)', async () => {
+  it('never lets anyone recover listener IPs from the stats (finding 3)', async () => {
     await env.DB.prepare(
       `INSERT INTO downloads (ts, date, hour, ip, user_agent, is_unique, source) VALUES ('2026-11-27T10:00:00Z', '2026-11-27', 10, '86.25.116.47', 'Overcast/3.0', 1, 'media')`,
     ).run();
-    const j = await (await reporter('/api/stats/downloads')).json<{ entries: { ip: string; listener: string }[]; raw_ips: boolean }>();
-    expect(j.raw_ips).toBe(false);
-    expect(j.entries[0].ip).toBe('');
-    const listener = j.entries[0].listener;
+    await scrubAll(env.DB, env.SECRET_KEY);
+    const expected = listenerLabel(await listenerHash('86.25.116.47', 'Overcast/3.0', env.SECRET_KEY));
+    const j = await (await reporter('/api/stats/downloads')).json<{ entries: Record<string, unknown>[]; can_reveal_ip: boolean }>();
+    expect(j.can_reveal_ip).toBe(false);
+    expect(j.entries[0]).not.toHaveProperty('ip');
+    expect(j.entries[0].listener).toBe(expected);
+    // The search never matches addresses, for admins either.
     for (const q of ['86.25.116.4', '86.25.116.47', '116.47']) {
-      const k = await (await reporter(`/api/stats/downloads?listener=${encodeURIComponent(listener)}&q=${encodeURIComponent(q)}`)).json<{ entries: unknown[] }>();
-      expect(k.entries, q).toHaveLength(0);
+      for (const who of [reporter, admin]) {
+        const k = await (await who(`/api/stats/downloads?q=${encodeURIComponent(q)}`)).json<{ entries: unknown[] }>();
+        expect(k.entries, q).toHaveLength(0);
+      }
     }
-    // Admins can still search by address.
-    const a = await (await admin('/api/stats/downloads?q=86.25.116.47')).json<{ entries: unknown[] }>();
-    expect(a.entries).toHaveLength(1);
-    // The recent-listens id is keyed: not the bare SHA-256 of ip:ua that anyone could brute-force.
+    // A raw IP is not a listener ID.
+    expect((await admin('/api/stats/downloads?listener=86.25.116.47')).status).toBe(400);
+    // The recent-listens id is the keyed listener ID: not the bare SHA-256 of ip:ua that anyone could brute-force.
     const rec = await (await reporter('/api/stats/recent')).json<{ listens: { listener_id: string }[] }>();
     const id = rec.listens[0].listener_id;
-    const bare = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('86.25.116.47:Overcast/3.0'))).slice(0, 3), (x) => x.toString(16).padStart(2, '0')).join('');
-    expect(id).toMatch(/^[0-9a-f]{6}$/);
-    expect(id).not.toBe(bare);
-    expect(id).toBe((await ipHash('86.25.116.47:Overcast/3.0', env.SECRET_KEY)).slice(0, 6));
+    const bare = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('86.25.116.47\nOvercast/3.0'))).slice(0, 6), (x) => x.toString(16).padStart(2, '0')).join('');
+    expect(id).toBe(expected);
+    expect(id).not.toContain(bare);
+    // Nothing a stats user can read carries any part of the address.
+    for (const path of ['/api/stats/downloads', '/api/stats/recent', '/api/stats/pipeline', '/api/stats/explore?start=2026-11-27&end=2026-11-27', '/api/stats/forensics', '/api/stats/forensics?format=markdown']) {
+      for (const who of [reporter, admin]) {
+        const text = await (await who(path)).text();
+        expect(text, path).not.toContain('86.25.116');
+      }
+    }
+    await env.DB.prepare(`DELETE FROM downloads WHERE user_agent = 'Overcast/3.0'`).run();
+  });
+
+  it('lets only admins reveal an IP, within 24 hours, and records every reveal', async () => {
+    const recent = new Date(Date.now() - 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const old = new Date(Date.now() - 30 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    await env.DB.prepare(`INSERT INTO episodes (id, title, slug, guid, status) VALUES (7001, 'Reveal test', 'reveal-test', 'guid-reveal', 'published')`).run();
+    const insert = (ts: string, ip: string) =>
+      env.DB.prepare(
+        `INSERT INTO downloads (ts, date, hour, episode_id, episode_slug, ip, user_agent, is_unique, source)
+         VALUES (?, ?, 10, 7001, 'reveal-test', ?, 'RevealApp/1', 1, 'media') RETURNING id`,
+      )
+        .bind(ts, ts.slice(0, 10), ip)
+        .first<{ id: number }>();
+    const fresh = (await insert(recent, '81.2.69.77'))!.id;
+    const stale = (await insert(old, '81.2.69.78'))!.id;
+    await scrubAll(env.DB, env.SECRET_KEY);
+    // A row older than 24 hours whose IP the scrub hasn't reached yet must not be revealed either.
+    const lagging = (await insert(old, '81.2.69.79'))!.id;
+    await env.DB.prepare(`UPDATE downloads SET listener = 'abcdefabcdef' WHERE id = ?`).bind(lagging).run();
+    const reveal = (who: ReturnType<typeof client>, id: number) => who(`/api/stats/downloads/${id}/ip`, { method: 'POST' });
+
+    expect((await reveal(editor, fresh)).status).toBe(403);
+    expect((await reveal(reporter, fresh)).status).toBe(403);
+    const r = await reveal(admin, fresh);
+    expect(r.status).toBe(200);
+    const body = await r.json<{ ip: string; listener: string }>();
+    expect(body.ip).toBe('81.2.69.77');
+    expect(body.listener).toBe(listenerLabel(await listenerHash('81.2.69.77', 'RevealApp/1', env.SECRET_KEY)));
+
+    const ev = await env.DB.prepare(`SELECT message, data, user_id, level FROM events WHERE source = 'privacy' ORDER BY id DESC LIMIT 1`).first<{ message: string; data: string; user_id: number; level: string }>();
+    expect(ev!.user_id).toBe(ids.admin1);
+    expect(ev!.message).toContain('admin1');
+    expect(ev!.message).toContain(body.listener);
+    expect(ev!.message).toContain('Reveal test');
+    expect(JSON.parse(ev!.data)).toMatchObject({ download_id: fresh, listener: body.listener, episode_id: 7001 });
+    expect(`${ev!.message} ${ev!.data}`).not.toContain('81.2.69');
+
+    // After 24 hours the address is gone, whether or not the scrub has run yet.
+    const before = await env.DB.prepare(`SELECT COUNT(*) AS n FROM events WHERE source = 'privacy'`).first<{ n: number }>();
+    for (const id of [stale, lagging]) {
+      const g = await reveal(admin, id);
+      expect(g.status).toBe(410);
+      expect((await g.json<{ error: string }>()).error).toContain('deleted 24 hours');
+    }
+    expect((await env.DB.prepare(`SELECT ip FROM downloads WHERE id = ?`).bind(stale).first<{ ip: string }>())!.ip).toBe('');
+    const after = await env.DB.prepare(`SELECT COUNT(*) AS n FROM events WHERE source = 'privacy'`).first<{ n: number }>();
+    expect(after!.n).toBe(before!.n);
+    expect((await reveal(admin, 999999)).status).toBe(404);
+
+    // API tokens can't use it, even an admin's (MCP has its own audited path).
+    const { token } = await issueToken(env.DB, ids.admin1, 'reveal test', false);
+    const viaToken = await exports.default.fetch(`${BASE}/api/stats/downloads/${fresh}/ip`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    expect(viaToken.status).toBe(403);
+    await env.DB.prepare(`DELETE FROM downloads WHERE episode_id = 7001`).run();
+    await env.DB.prepare(`DELETE FROM episodes WHERE id = 7001`).run();
   });
 
   it('locks an account after repeated failures from many IPs (finding 5)', async () => {

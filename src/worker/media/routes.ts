@@ -243,6 +243,7 @@ async function serveObject(c: Context<AppEnv>, key: string): Promise<Response> {
         size,
         cf: req.cf as Partial<IncomingRequestCfProperties> | undefined,
         preview: new URL(req.url).searchParams.get('preview') === '1',
+        secret: c.env.SECRET_KEY,
       }),
     );
   }

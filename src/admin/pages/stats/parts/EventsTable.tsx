@@ -1,11 +1,48 @@
-/** Individual download rows (explorer for short periods, download log). Click a row's chevron for the raw details. */
+/**
+ * Individual download rows (explorer for short periods, download log). Click a row's chevron for the
+ * raw details. Listeners are shown by listener ID for everyone; admins can reveal the IP address of a
+ * request from the last 24 hours in its details, and each reveal is recorded in the activity log.
+ */
 import { Fragment, useState } from 'react';
+import { Button } from '@cloudflare/kumo/components/button';
 import { ChevronDownIcon } from '@primer/octicons-react';
 import { ChevronRightIcon } from '../../../components/icons';
 import { Link } from '../../../lib/router';
+import { api, ApiError } from '../../../lib/api';
 import { dateTime, timeOfDay } from '../../../components/charts';
-import type { StatsEvent } from '../types';
+import type { RevealIpResponse, StatsEvent } from '../types';
 import { CategoryBadge, place, T } from './common';
+
+/** The IP address row of an expanded download: an explicit, audited action, never shown by default. */
+function RevealIp({ event }: { event: StatsEvent }) {
+  const [state, setState] = useState<{ busy?: boolean; ip?: string; error?: string }>({});
+  if (!event.ip_held) return <dd className="text-kumo-subtle">Deleted 24 hours after the request</dd>;
+  if (state.ip) {
+    return (
+      <dd>
+        <span className="font-mono text-xs">{state.ip}</span>
+        <span className="block text-xs text-kumo-subtle">Recorded in the activity log. Use it only to look into misuse.</span>
+      </dd>
+    );
+  }
+  const reveal = async () => {
+    setState({ busy: true });
+    try {
+      const r = await api.post<RevealIpResponse>(`/api/stats/downloads/${event.id}/ip`);
+      setState({ ip: r.ip });
+    } catch (err) {
+      setState({ error: err instanceof ApiError || err instanceof Error ? err.message : String(err) });
+    }
+  };
+  return (
+    <dd className="flex flex-col items-start gap-1">
+      <Button variant="secondary" size="sm" loading={state.busy} onClick={() => void reveal()} title="Show this request's IP address. Each use is recorded in the activity log.">
+        Show IP address
+      </Button>
+      {state.error ? <span role="alert" className="text-xs text-kumo-danger">{state.error}</span> : <span className="text-xs text-kumo-subtle">Each use is recorded in the activity log.</span>}
+    </dd>
+  );
+}
 
 function mb(range: string): string {
   const m = /^(\d+)-(\d+)\/(\d+)$/.exec(range);
@@ -23,13 +60,16 @@ export function EventsTable({
   showCategory = false,
   showDate = false,
   onListener,
+  canRevealIp = false,
 }: {
   events: StatsEvent[];
   timezone?: string;
   showCategory?: boolean;
   showDate?: boolean;
-  /** Filter by this listener (masked ID) when the listener cell is clicked. */
+  /** Filter by this listener (listener ID) when the listener cell is clicked. */
   onListener?: (listener: string) => void;
+  /** Admin signed in to the console: offer "Show IP address" in the details of recent requests. */
+  canRevealIp?: boolean;
 }) {
   const [open, setOpen] = useState<number | null>(null);
   if (!events.length) return <p className="px-5 pb-6 text-sm text-kumo-subtle sm:px-6">No requests match these filters.</p>;
@@ -91,10 +131,10 @@ export function EventsTable({
                       <span className="text-kumo-subtle">–</span>
                     ) : onListener && e.listener ? (
                       <button type="button" className="text-kumo-link hover:underline" title="Show only this listener's requests" onClick={() => onListener(e.listener)}>
-                        {e.ip || e.listener}
+                        {e.listener}
                       </button>
                     ) : (
-                      e.ip || e.listener
+                      e.listener || <span className="text-kumo-subtle">–</span>
                     )}
                   </td>
                   <td className={`${T.tdNum} py-1`}>
@@ -131,6 +171,18 @@ export function EventsTable({
                             <>
                               <dt className="text-kumo-subtle">Referrer</dt>
                               <dd className="break-all">{e.referrer}</dd>
+                            </>
+                          )}
+                          {!yt && e.listener && (
+                            <>
+                              <dt className="text-kumo-subtle">Listener</dt>
+                              <dd className="font-mono text-xs">{e.listener}</dd>
+                            </>
+                          )}
+                          {!yt && canRevealIp && (
+                            <>
+                              <dt className="text-kumo-subtle">IP address</dt>
+                              <RevealIp event={e} />
                             </>
                           )}
                           <dt className="text-kumo-subtle">Location</dt>

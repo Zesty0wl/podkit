@@ -63,7 +63,7 @@ function Forensics() {
   return (
     <div className="flex flex-col gap-8 text-sm">
       <p className="max-w-3xl text-base text-kumo-default">
-        In the last 30 days, <span className="font-semibold text-kumo-strong tabular-nums">{n(s.suspect_30)}</span> of {n(s.downloads_30)} counted downloads ({suspectShare}%) came from IP addresses that fetched 10 or more episodes, or 15 or more files, in a single day (the 30 days before: {n(s.suspect_prev_30)}).{' '}
+        In the last 30 days, <span className="font-semibold text-kumo-strong tabular-nums">{n(s.suspect_30)}</span> of {n(s.downloads_30)} counted downloads ({suspectShare}%) came from listeners that fetched 10 or more episodes, or 15 or more files, in a single day (the 30 days before: {n(s.suspect_prev_30)}).{' '}
         {data.listener_baseline && <>A typical listener makes {data.listener_baseline.median} download a day; the busiest 1% make {data.listener_baseline.p99} or more.</>}
       </p>
       {data.anomalies.length > 0 && (
@@ -76,8 +76,8 @@ function Forensics() {
                   <Link href={`/admin/stats?start=${a.date}&end=${a.date}`} className="text-kumo-link hover:underline">{dayLong(a.date)}</Link>: {a.kind === 'spike' ? 'spike' : 'dip'}, {n(a.downloads)} downloads vs a typical {n(a.typical)}
                 </div>
                 <div className="text-sm text-kumo-subtle">
-                  {a.ips} IPs, {a.per_ip} downloads per IP, {a.distinct_episodes} episodes, back catalogue {a.back_catalogue_share}%
-                  {a.sweeper_ips ? `; ${a.sweeper_ips} IP(s) fetched 10+ episodes (${n(a.sweeper_downloads)} downloads)` : ''}
+                  {n(a.listeners)} listeners, {a.per_listener} downloads per listener, {a.distinct_episodes} episodes, back catalogue {a.back_catalogue_share}%
+                  {a.sweeper_listeners ? `; ${a.sweeper_listeners} listener${a.sweeper_listeners === 1 ? '' : 's'} fetched 10+ episodes (${n(a.sweeper_downloads)} downloads)` : ''}
                   {a.releases.length ? `; released: ${a.releases.join(', ')}` : ''}
                 </div>
               </li>
@@ -86,8 +86,8 @@ function Forensics() {
         </div>
       )}
       <div>
-        <h3 className="mb-2 text-sm font-medium text-kumo-strong">IP addresses that don't behave like listeners, last 60 days</h3>
-        {data.ip_scan.length === 0 ? (
+        <h3 className="mb-2 text-sm font-medium text-kumo-strong">Listeners that don't behave like real ones, last 60 days</h3>
+        {data.listener_scan.length === 0 ? (
           <p className="text-kumo-subtle">None found.</p>
         ) : (
           <div className="-mx-5 overflow-x-auto sm:-mx-6">
@@ -98,24 +98,23 @@ function Forensics() {
                   <th className={T.thNum}>Counted</th>
                   <th className={T.thNum}>Busiest day</th>
                   <th className={T.thNum}>Days</th>
-                  <th className={T.th}>Main user agent</th>
+                  <th className={T.th}>User agent</th>
                   <th className={T.thNum}>Whole files</th>
                 </tr>
               </thead>
               <tbody>
-                {data.ip_scan.map((r) => (
-                  <tr key={r.ip} className={T.tr}>
+                {data.listener_scan.map((r) => (
+                  <tr key={r.listener} className={T.tr}>
                     <td className={`${T.td} font-mono text-xs whitespace-nowrap`}>
-                      <Link href={`/admin/stats/downloads?listener=${encodeURIComponent(r.ip)}`} className="text-kumo-link hover:underline">{r.ip}</Link> <span className="text-kumo-subtle">{r.country}</span>
+                      <Link href={`/admin/stats/downloads?listener=${encodeURIComponent(r.listener)}`} className="text-kumo-link hover:underline">{r.listener}</Link> <span className="text-kumo-subtle">{r.country}</span>
                     </td>
                     <td className={T.tdNum}>{n(r.total)}</td>
                     <td className={T.tdNum} title={r.peak_window ? `${r.peak_window.date} ${r.peak_window.first}–${r.peak_window.last}` : undefined}>
                       {n(r.peak_day_downloads)} files, {r.peak_day_episodes} episodes
                     </td>
                     <td className={T.tdNum}>{r.active_days}</td>
-                    <td className={`${T.td} max-w-[18rem] truncate`} title={r.main_user_agent}>
-                      {r.platform} · <span className="text-kumo-subtle">{r.main_user_agent}</span>
-                      {r.user_agents > 1 && <span className="text-kumo-subtle"> (+{r.user_agents - 1} more)</span>}
+                    <td className={`${T.td} max-w-[18rem] truncate`} title={r.user_agent}>
+                      {r.platform} · <span className="text-kumo-subtle">{r.user_agent}</span>
                     </td>
                     <td className={T.tdNum}>{r.whole_file_share}%</td>
                   </tr>
@@ -131,7 +130,7 @@ function Forensics() {
           <ul className="flex flex-col gap-2">
             {data.networks.map((x) => (
               <li key={x.net}>
-                <span className="font-mono text-xs">{x.net}</span> <span className="text-kumo-subtle">({x.countries})</span>: {n(x.downloads)} downloads from {x.ips} IPs, {x.episodes} episodes. <span className="text-kumo-subtle">{x.reasons.join('; ')}</span>
+                <span className="font-mono text-xs">{x.net}</span> <span className="text-kumo-subtle">({x.countries})</span>: {n(x.downloads)} downloads from {n(x.listeners)} listeners, {x.episodes} episodes. <span className="text-kumo-subtle">{x.reasons.join('; ')}</span>
               </li>
             ))}
           </ul>
@@ -139,11 +138,11 @@ function Forensics() {
       )}
       {data.outdated_browsers.downloads > 0 && (
         <p className="text-kumo-subtle">
-          Outdated browsers (Chrome or Firefox older than version 100, common in scrapers): {n(data.outdated_browsers.downloads)} downloads from {data.outdated_browsers.ips} IPs.
+          Outdated browsers (Chrome or Firefox older than version 100, common in scrapers): {n(data.outdated_browsers.downloads)} downloads from {n(data.outdated_browsers.listeners)} listeners.
         </p>
       )}
       <p className="text-sm text-kumo-subtle">
-        To stop counting a source, add its IP or range to the excluded IPs in show settings. Flagged traffic is still counted until you do.{' '}
+        A listener is one IP address and app. To stop counting a source, add its IP address or range to the excluded IPs in show settings; an admin can look up the address of a request from the last 24 hours in the download log. Flagged traffic is still counted until you do.{' '}
         <a href="/api/stats/forensics?format=markdown" className="font-medium text-kumo-link hover:underline" target="_blank" rel="noopener">Download as Markdown</a>
       </p>
     </div>

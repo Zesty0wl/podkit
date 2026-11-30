@@ -64,8 +64,10 @@ export interface StatsEvent {
   city: string;
   as_org: string;
   referrer: string;
-  ip: string;
+  /** Listener ID ("L-3f9a2c1e04b7"), '' for YouTube rows. */
   listener: string;
+  /** The IP address is still held (under 24 hours old), so an admin can reveal it. */
+  ip_held: boolean;
   user_agent: string;
   range: string;
   complete: boolean;
@@ -93,6 +95,8 @@ export interface ExploreResponse {
   events: StatsEvent[] | null;
   data_start: string | null;
   timezone: string;
+  /** Admin signed in to the console: may reveal held IP addresses (audited). */
+  can_reveal_ip: boolean;
 }
 
 export interface ExplainRow {
@@ -274,7 +278,18 @@ export interface PipelineResponse {
 export interface DownloadLogResponse {
   entries: StatsEvent[];
   next: string | null;
-  raw_ips: boolean;
+  /** Admin signed in to the console: may reveal held IP addresses (audited). */
+  can_reveal_ip: boolean;
+  ip_retention_hours: number;
+  /** Past downloads still waiting for a listener ID (admins only; 0 otherwise). */
+  listener_backlog: number;
+}
+
+export interface RevealIpResponse {
+  ip: string;
+  listener: string;
+  requested_at: string;
+  expires_at: string;
 }
 
 export interface ForensicsResponse {
@@ -285,11 +300,11 @@ export interface ForensicsResponse {
     downloads_prev_30: number;
     listeners_30: number;
     suspect_30: number;
-    suspect_ips_30: number;
+    suspect_listeners_30: number;
     suspect_prev_30: number;
     unknown_country_30: number;
     anomalies: number;
-    flagged_ips: number;
+    flagged_listeners: number;
     flagged_networks: number;
   };
   anomalies: {
@@ -298,30 +313,29 @@ export interface ForensicsResponse {
     downloads: number;
     typical: number;
     releases: string[];
-    ips: number;
-    per_ip: number;
+    listeners: number;
+    per_listener: number;
     distinct_episodes: number;
     back_catalogue_share: number;
-    sweeper_ips: number;
+    sweeper_listeners: number;
     sweeper_downloads: number;
-    top_ips: { ip: string; downloads: number; episodes: number; user_agents: number; country: string; first: string; last: string; user_agent: string }[];
+    top_listeners: { listener: string; downloads: number; episodes: number; country: string; first: string; last: string; user_agent: string }[];
   }[];
-  ip_scan: {
-    ip: string;
+  listener_scan: {
+    listener: string;
     country: string;
     total: number;
     peak_day_downloads: number;
     peak_day_episodes: number;
     active_days: number;
-    user_agents: number;
-    main_user_agent: string;
+    user_agent: string;
     main_referrer: string;
     platform: string;
     whole_file_share: number;
     peak_window: { date: string; first: string; last: string; minutes: number } | null;
   }[];
-  networks: { net: string; countries: string; downloads: number; ips: number; user_agents: number; episodes: number; days: number; reasons: string[] }[];
-  referrers: { referrer: string; downloads: number; ips: number; user_agents: number; days: number; countries: string; notes: string[] }[];
-  outdated_browsers: { downloads: number; ips: number; example: string };
-  listener_baseline: { median: number; p95: number; p99: number; ip_days: number } | null;
+  networks: { net: string; countries: string; downloads: number; listeners: number; user_agents: number; episodes: number; days: number; reasons: string[] }[];
+  referrers: { referrer: string; downloads: number; listeners: number; user_agents: number; days: number; countries: string; notes: string[] }[];
+  outdated_browsers: { downloads: number; listeners: number; example: string };
+  listener_baseline: { median: number; p95: number; p99: number; listener_days: number } | null;
 }

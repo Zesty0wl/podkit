@@ -263,11 +263,11 @@ export function platformName(raw: string | null | undefined): string {
 }
 
 // ---------------------------------------------------------------------------
-// Listener IP masking: the stats module's format and keyed hash ("86.25.116.x#3f9a2c1e"), so a
-// listener hash from MCP matches the one shown in the admin download log.
+// IP masking for free text (the activity log): "IP-3f9a2c1e", a keyed hash with no part of the
+// address. Download rows carry listener IDs instead (stats/privacy.ts).
 // ---------------------------------------------------------------------------
 
-export { ipHash, maskIp } from '../stats/privacy';
+export { maskIp } from '../stats/privacy';
 
 const IP_IN_TEXT = /(?<![\w./])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])|(?<![\w:])(?:[0-9a-fA-F]{1,4}:){2,7}:?[0-9a-fA-F]{0,4}(?![\w:])/g;
 

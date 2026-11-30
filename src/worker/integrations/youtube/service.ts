@@ -455,9 +455,10 @@ export async function replaceYouTubeViews(
     stmts.push(
       db
         .prepare(
-          `INSERT INTO downloads (ts, date, hour, episode_id, episode_guid, episode_slug, filename, ip, country_code, country_name,
+          // YouTube rows have no IP address; they share the listener 'youtube' (see stats/privacy.ts).
+          `INSERT INTO downloads (ts, date, hour, episode_id, episode_guid, episode_slug, filename, ip, listener, country_code, country_name,
              user_agent, platform, device_type, device_name, is_unique, source, views)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'youtube', ?, ?, 'YouTube', 'youtube', ?, 'YouTube', 1, 'youtube', ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, '', 'youtube', ?, ?, 'YouTube', 'youtube', ?, 'YouTube', 1, 'youtube', ?)`,
         )
         .bind(toIso(zonedToUtc(local, tz)), b.date, b.hour, episode.id, episode.guid, episode.slug, filename, code, code ? countryName(code) : '', b.device_type, b.views),
     );

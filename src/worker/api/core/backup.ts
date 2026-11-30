@@ -1,6 +1,9 @@
 /**
  * D1 snapshots: every data table written as gzip-compressed JSON lines to R2 `backups/`, and a
- * restore that reads one back. Media files are not included: they already live in R2.
+ * restore that reads one back. Media files are not included: they already live in R2. Download
+ * rows are written without their IP address (listener IDs only). Restoring a snapshot made before
+ * listener IDs existed brings back IP addresses without IDs; the privacy scrub gives those rows
+ * IDs and deletes the addresses (stats/scrub.ts).
  *
  * File format (podkit-backup v1), one JSON value per line:
  *   {"format":"podkit-backup","version":1,"created_at":"…","tables":["users",…],"show":"…"}
@@ -88,6 +91,9 @@ export async function createBackup(env: Env, opts: { includeDownloads: boolean; 
         for (const r of rows) {
           last = r.__rid as number;
           delete r.__rid;
+          // Listener IPs are kept for 24 hours only (stats/privacy.ts), so a backup, which may be
+          // kept for years, never carries one. The listener ID and network stay.
+          if (t === 'downloads' && 'ip' in r) r.ip = '';
           chunk += JSON.stringify({ t, r }) + '\n';
         }
         await writer.write(enc.encode(chunk));

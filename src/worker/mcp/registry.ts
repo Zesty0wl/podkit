@@ -5,7 +5,7 @@
  *   read   any active user (admin, editor, reporter), including read-only tokens
  *   edit   episode editors (admin, editor) on a token that isn't read-only
  *   admin  admins on a token that isn't read-only
- *   logs   admins on any token (read-only data, but raw logs hold listener IPs)
+ *   logs   admins on any token (read-only data, but raw logs can include IPs from the last 24 hours)
  *
  * Handlers return a JSON-serialisable object. Throw ToolError for problems the caller can fix;
  * it is reported as a tool result with isError: true so the model can correct itself.

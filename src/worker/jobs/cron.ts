@@ -7,6 +7,7 @@ import { transcriptCron } from '../integrations/assemblyai/cron';
 import { podcastIndexCron } from '../integrations/podcastindex/cron';
 import { pruneDownloadNoise } from '../stats/counting';
 import { refreshAgentLists } from '../stats/agent-lists';
+import { scrubCron } from '../stats/scrub';
 
 type Task = { name: string; run: (env: Env, now: Date) => Promise<unknown> };
 
@@ -14,6 +15,8 @@ const EVERY_5_MIN: Task[] = [
   { name: 'social', run: runDueSocialPosts },
   { name: 'transcripts', run: transcriptCron },
   { name: 'podcastindex', run: podcastIndexCron },
+  // Listener privacy: listener IDs for rows that lack one, and raw IPs blanked after 24 hours.
+  { name: 'privacy-scrub', run: scrubCron },
 ];
 
 const HOURLY: Task[] = [

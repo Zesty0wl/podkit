@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../src/worker/types';
 import { mediaRoutes } from '../src/worker/media/routes';
 import { clearCountingCache, pruneDownloadNoise, recordDownload, type MediaHit } from '../src/worker/stats/counting';
+import { listenerHash } from '../src/worker/stats/privacy';
 
 const app = new Hono<AppEnv>().route('/', mediaRoutes);
 const SIZE = 10_000;
@@ -25,7 +26,7 @@ async function rows(): Promise<DlRow[]> {
 }
 const last = async () => (await rows()).at(-1)!;
 
-const base = (o: Partial<MediaHit> = {}): MediaHit => ({ key: 'ep1.mp3', ip: '81.2.69.160', userAgent: APPLE, referrer: '', rangeHeader: null, size: SIZE, ...o });
+const base = (o: Partial<MediaHit> = {}): MediaHit => ({ key: 'ep1.mp3', ip: '81.2.69.160', userAgent: APPLE, referrer: '', rangeHeader: null, size: SIZE, secret: env.SECRET_KEY, ...o });
 
 beforeAll(async () => {
   await env.MEDIA.put('ep1.mp3', new Uint8Array(SIZE));
@@ -166,5 +167,36 @@ describe('download counting rules', () => {
     await recordDownload(env.DB, base({ userAgent: 'curl/8.0' }));
     expect(await pruneDownloadNoise(env.DB)).toBe(2);
     expect((await rows()).map((x) => [x.is_unique, x.is_bot])).toEqual([[1, 0], [0, 0], [0, 1]]);
+  });
+});
+
+describe('listener IDs at ingest', () => {
+  it('stores a stable listener ID per IP and user agent, and a coarse network', async () => {
+    await hit('/media/ep1.mp3');
+    await hit('/media/ep1.mp3', { 'User-Agent': SPOTIFY });
+    await hit('/media/ep1.mp3', { 'CF-Connecting-IP': '2a02:c7c:1234:5::1' });
+    await hit('/media/ep1.mp3', { Range: 'bytes=5000-' });
+    const r = await rows();
+    const apple = await listenerHash('81.2.69.160', APPLE, env.SECRET_KEY);
+    expect(apple).toMatch(/^[0-9a-f]{12}$/);
+    expect(r[0]).toMatchObject({ listener: apple, network: '81.2', ip: '81.2.69.160' });
+    // Same address, another app: another listener.
+    expect(r[1].listener).toBe(await listenerHash('81.2.69.160', SPOTIFY, env.SECRET_KEY));
+    expect(r[1].listener).not.toBe(apple);
+    expect(r[2]).toMatchObject({ network: '2a02:c7c:1234' });
+    // Stable: the same IP and app always get the same ID (here a repeat request), keyed by the deployment's secret.
+    expect(r[3].listener).toBe(apple);
+    expect(await listenerHash('81.2.69.160', APPLE, env.SECRET_KEY)).toBe(apple);
+    expect(await listenerHash('81.2.69.160', APPLE, 'another deployment')).not.toBe(apple);
+    expect(await listenerHash('81.2.69.161', APPLE, env.SECRET_KEY)).not.toBe(apple);
+  });
+
+  it('de-duplicates by listener ID, not by the raw IP', async () => {
+    await hit('/media/ep1.mp3');
+    // As if the scrub had already deleted the first request's IP: the listener ID still matches.
+    await env.DB.prepare(`UPDATE downloads SET ip = ''`).run();
+    await hit('/media/ep1.mp3');
+    await hit('/media/ep1.mp3', { 'User-Agent': SPOTIFY });
+    expect((await rows()).map((x) => x.is_unique)).toEqual([1, 0, 1]);
   });
 });

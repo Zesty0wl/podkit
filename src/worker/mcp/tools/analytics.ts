@@ -21,7 +21,8 @@ import { ToolError, type JsonSchema, type ToolDef } from '../registry';
 import { EPISODE_REF } from './episodes';
 
 const ANALYTICS_NOTE =
-  'Downloads are unique downloads (one per listener IP + app per episode per day, bots removed). ' +
+  'Downloads are unique downloads (one per listener per episode per day, bots removed; a listener is one IP address + app). ' +
+  'Listener counts never include IP addresses. ' +
   'YouTube views of videos mapped to episodes are included as the "YouTube" platform. ' +
   "Dates are days in the show's timezone.";
 
@@ -30,7 +31,8 @@ const END_DATE: JsonSchema = { type: 'string', format: 'date', description: 'Las
 const EPISODE_OPT: JsonSchema = { ...EPISODE_REF, description: 'Limit to one episode (id, slug or GUID)' };
 
 const DL = 'COALESCE(SUM(views), 0)';
-const UNIQUE_IPS = `COUNT(DISTINCT CASE WHEN source = 'media' AND ip != '' THEN ip END)`;
+/** Distinct listeners (listener ID = keyed hash of IP + user agent), YouTube views excluded. */
+const LISTENERS = `COUNT(DISTINCT CASE WHEN source = 'media' AND listener != '' THEN listener END)`;
 
 async function batchRows<T = Record<string, unknown>>(db: D1Database, stmts: D1PreparedStatement[]): Promise<T[][]> {
   const res = await db.batch(stmts);
@@ -38,15 +40,15 @@ async function batchRows<T = Record<string, unknown>>(db: D1Database, stmts: D1P
 }
 
 async function periodTotals(db: D1Database, start: string, end: string) {
-  const rows = await all<{ downloads: number; unique_ips: number; unique_episodes: number }>(
+  const rows = await all<{ downloads: number; listeners: number; unique_episodes: number }>(
     db,
-    `SELECT ${DL} AS downloads, ${UNIQUE_IPS} AS unique_ips, COUNT(DISTINCT episode_id) AS unique_episodes
+    `SELECT ${DL} AS downloads, ${LISTENERS} AS listeners, COUNT(DISTINCT episode_id) AS unique_episodes
        FROM downloads WHERE date >= ? AND date <= ? AND is_unique = 1`,
     start,
     end,
   );
   const r = rows[0];
-  return { downloads: Number(r?.downloads ?? 0), unique_ips: Number(r?.unique_ips ?? 0), unique_episodes: Number(r?.unique_episodes ?? 0) };
+  return { downloads: Number(r?.downloads ?? 0), listeners: Number(r?.listeners ?? 0), unique_episodes: Number(r?.unique_episodes ?? 0) };
 }
 
 function referrerHost(ref: string): string {
@@ -140,25 +142,25 @@ export const analyticsTools: ToolDef[] = [
         params.push(String(args.platform));
       }
       const bucket = interval === 'day' ? 'date' : interval === 'week' ? `date(date, '-6 days', 'weekday 1')` : `substr(date, 1, 7) || '-01'`;
-      const rows = await all<{ bucket: string; downloads: number; unique_ips: number }>(
+      const rows = await all<{ bucket: string; downloads: number; listeners: number }>(
         ctx.db,
-        `SELECT ${bucket} AS bucket, ${DL} AS downloads, ${UNIQUE_IPS} AS unique_ips
+        `SELECT ${bucket} AS bucket, ${DL} AS downloads, ${LISTENERS} AS listeners
            FROM downloads WHERE date >= ? AND date <= ? AND is_unique = 1 ${where}
           GROUP BY bucket ORDER BY bucket`,
         start,
         end,
         ...params,
       );
-      let series: { date: string; downloads: number; unique_ips: number }[];
+      let series: { date: string; downloads: number; listeners: number }[];
       if (interval === 'day') {
         const by = new Map(rows.map((r) => [r.bucket, r]));
         series = [];
         for (let d = start; d <= end; d = addDays(d, 1)) {
           const r = by.get(d);
-          series.push({ date: d, downloads: Number(r?.downloads ?? 0), unique_ips: Number(r?.unique_ips ?? 0) });
+          series.push({ date: d, downloads: Number(r?.downloads ?? 0), listeners: Number(r?.listeners ?? 0) });
         }
       } else {
-        series = rows.map((r) => ({ date: r.bucket, downloads: Number(r.downloads), unique_ips: Number(r.unique_ips) }));
+        series = rows.map((r) => ({ date: r.bucket, downloads: Number(r.downloads), listeners: Number(r.listeners) }));
       }
       return {
         start_date: start,
@@ -391,7 +393,7 @@ export const analyticsTools: ToolDef[] = [
       const base = 'FROM downloads WHERE episode_id = ? AND is_unique = 1';
       const pubDate = ep.published_at ? zonedParts(new Date(ep.published_at), tz).date : null;
       const stmts = [
-        stmt(ctx.db, `SELECT ${DL} AS total, ${UNIQUE_IPS} AS ips, MIN(date) AS first, MAX(date) AS last,
+        stmt(ctx.db, `SELECT ${DL} AS total, ${LISTENERS} AS ips, MIN(date) AS first, MAX(date) AS last,
                         COALESCE(SUM(CASE WHEN date >= ? THEN views END), 0) AS d7,
                         COALESCE(SUM(CASE WHEN date >= ? THEN views END), 0) AS d30 ${base}`, addDays(today, -6), addDays(today, -29), ep.id),
         stmt(ctx.db, `SELECT platform, ${DL} AS n ${base} GROUP BY platform ORDER BY n DESC`, ep.id),
@@ -415,7 +417,7 @@ export const analyticsTools: ToolDef[] = [
       }
       return {
         episode: await episodeSummary(ctx, ep, Number(t.total ?? 0)),
-        unique_ips: Number(t.ips ?? 0),
+        listeners: Number(t.ips ?? 0),
         first_download_date: (t.first as string) ?? null,
         last_download_date: (t.last as string) ?? null,
         last_7_days: Number(t.d7 ?? 0),

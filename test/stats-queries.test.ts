@@ -24,10 +24,13 @@ import {
   totalsQuery,
   type Labels,
 } from '../src/worker/stats/queries';
+import { scrubAll } from '../src/worker/stats/scrub';
 
 const NOW = new Date('2026-11-27T18:00:00Z');
 const RANGE = makeFilters('2026-11-20', '2026-11-27');
 let labels: Labels;
+/** Distinct listeners in RANGE before the scrub: one per IP + user agent, and one for all YouTube rows. */
+let rangeListeners = 0;
 
 type Fx = { columns: string[]; user_agents: string[]; rows: unknown[][]; episodes: Record<string, unknown>[] };
 const fx = fixture as unknown as Fx;
@@ -70,6 +73,16 @@ beforeAll(async () => {
     );
   }
   for (let i = 0; i < stmts.length; i += 200) await db.batch(stmts.slice(i, i + 200));
+  const pairs = await db
+    .prepare(
+      `SELECT COUNT(DISTINCT CASE WHEN source = 'youtube' THEN 'youtube' ELSE ip || char(10) || user_agent END) AS n
+         FROM downloads WHERE is_unique = 1 AND date >= ? AND date <= ?`,
+    )
+    .bind(RANGE.start, RANGE.end)
+    .first<{ n: number }>();
+  rangeListeners = pairs?.n ?? 0;
+  // Rows inserted directly have no listener ID yet: the scrub adds them (and blanks IPs older than a day).
+  await scrubAll(db, env.SECRET_KEY, NOW);
   labels = await loadLabels(db, NOW);
 });
 
@@ -88,7 +101,9 @@ describe('stats queries match Docker PodKit on the Riffology sample', () => {
     expect(t.downloads).toBe(expected.totals.downloads + LAUNCH_EXTRA.downloads);
     expect(t.youtube).toBe(expected.totals.youtube + LAUNCH_EXTRA.youtube);
     expect(t.complete).toBe(expected.totals.complete);
-    expect(t.unique_ips).toBe(expected.totals.unique_ips + 3); // three synthetic listener IPs ('youtube' already present)
+    // Listeners are distinct IP + user agent pairs, so there are at least as many as distinct IPs.
+    expect(t.unique_ips).toBe(rangeListeners);
+    expect(t.unique_ips).toBeGreaterThanOrEqual(expected.totals.unique_ips + 3); // three synthetic launch IPs
     expect(t.episodes).toBe(expected.totals.episodes + 1);
     const [podcastOnly] = await runQueries(env.DB, [totalsQuery(env.DB, { ...RANGE, source: 'podcast', episodes: [] })] as const);
     expect(podcastOnly.downloads).toBe(expected.totals.downloads - expected.totals.youtube + 3);
@@ -210,7 +225,8 @@ describe('stats queries match Docker PodKit on the Riffology sample', () => {
     const f = await forensics(env.DB, labels);
     expect(f.daily.length).toBeGreaterThan(0);
     expect(f.summary.downloads_30).toBeGreaterThan(0);
-    expect(Array.isArray(f.ip_scan)).toBe(true);
+    expect(Array.isArray(f.listener_scan)).toBe(true);
+    for (const r of f.listener_scan) expect(r.listener).toMatch(/^L-[0-9a-f]{12}$/);
     const md = forensicsMarkdown(f, 'Riffology');
     expect(md).toContain('# Download evidence brief: Riffology');
   });
@@ -223,7 +239,7 @@ describe('stats queries match Docker PodKit on the Riffology sample', () => {
     expect(second.entries[0].time <= first.entries[49].time).toBe(true);
     expect(new Set([...first.entries, ...second.entries].map((e) => e.id)).size).toBe(100);
     const yt = await downloadLog(env.DB, labels, { source: 'youtube', limit: 5 });
-    expect(yt.entries.every((e) => e.source === 'youtube' && e.ip === '')).toBe(true);
+    expect(yt.entries.every((e) => e.source === 'youtube' && e.listener === '' && !e.ip_held)).toBe(true);
     const search = await downloadLog(env.DB, labels, { search: 'Spotify', limit: 5 });
     expect(search.entries.every((e) => e.user_agent.includes('Spotify'))).toBe(true);
   });
@@ -245,16 +261,29 @@ describe('/api/stats', () => {
     expect(res.status).toBe(401);
   });
 
-  it('masks listener IPs below admin', async () => {
+  it('shows listener IDs, never IPs, to everyone', async () => {
     const res = await withUser('report').request('/api/stats/explore?start=2026-11-27&end=2026-11-27', {}, env);
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { events: { ip: string; listener: string; source: string }[] };
+    const body = (await res.json()) as { events: Record<string, unknown>[]; can_reveal_ip: boolean };
+    expect(body.can_reveal_ip).toBe(false);
     const media = body.events.filter((e) => e.source === 'media');
     expect(media.length).toBeGreaterThan(0);
-    expect(media.every((e) => e.ip === '' && /#[0-9a-f]{8}$/.test(e.listener))).toBe(true);
-    const admin = (await (await withUser('admin').request('/api/stats/downloads?limit=5&source=media', {}, env)).json()) as { entries: { ip: string }[]; raw_ips: boolean };
-    expect(admin.raw_ips).toBe(true);
-    expect(admin.entries[0].ip).toMatch(/\d/);
+    expect(media.every((e) => !('ip' in e) && /^L-[0-9a-f]{12}$/.test(String(e.listener)))).toBe(true);
+    const admin = (await (await withUser('admin').request('/api/stats/downloads?limit=5&source=media', {}, env)).json()) as {
+      entries: Record<string, unknown>[];
+      can_reveal_ip: boolean;
+    };
+    expect(admin.can_reveal_ip).toBe(true);
+    expect(admin.entries[0]).not.toHaveProperty('ip');
+    expect(admin.entries[0].listener).toMatch(/^L-[0-9a-f]{12}$/);
+    // Following one listener uses the stored ID directly; a typed ID in the search box does the same.
+    const id = String(admin.entries[0].listener);
+    for (const q of [`listener=${id}`, `listener=${id.slice(2)}`, `q=${id}`]) {
+      const one = (await (await withUser('report').request(`/api/stats/downloads?limit=50&${q}`, {}, env)).json()) as { entries: { listener: string }[] };
+      expect(one.entries.length, q).toBeGreaterThan(0);
+      expect(one.entries.every((e) => e.listener === id), q).toBe(true);
+    }
+    expect((await withUser('report').request('/api/stats/downloads?listener=30.1.2.3', {}, env)).status).toBe(400);
   });
 
   it('serves every endpoint', async () => {

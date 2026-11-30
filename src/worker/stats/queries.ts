@@ -5,7 +5,10 @@
  * Counting rules (same as Docker PodKit's analytics.py):
  *  - A download is a row with is_unique = 1 (see counting.ts). Counts are SUM(views): media rows
  *    weigh 1, YouTube rows (source = 'youtube') carry their view count.
- *  - "Listeners" is COUNT(DISTINCT ip) over counted rows.
+ *  - "Listeners" is COUNT(DISTINCT listener) over counted rows. The listener ID is a keyed hash of
+ *    IP + user agent (privacy.ts); YouTube rows share the listener 'youtube'. (Totals keep the
+ *    field name unique_ips for compatibility.) Raw IPs are never read here: they are kept for 24
+ *    hours only, for the audited reveal in api.ts.
  *  - Dates are YYYY-MM-DD in the show's timezone (podcast.timezone); ranges are inclusive.
  *  - Launch windows ("day 1", "day 7", ...) are measured in hours from the episode's published_at:
  *    day 1 = the first 24 hours.
@@ -24,7 +27,7 @@ import { getSetting } from '../lib/settings';
 import { CATEGORY_SQL } from './counting';
 import { OTHER_PLATFORMS, PLATFORM_SLOTS, isBot, platformLabel, platformSlot } from './classify';
 import { countryFlag, countryName } from './countries';
-import { ipHash } from './privacy';
+import { listenerLabel, networkLabel } from './privacy';
 
 // ---------------------------------------------------------------------------
 // Plumbing
@@ -327,15 +330,6 @@ export function referrerHostSql(col = 'referrer'): string {
   return `(CASE WHEN ${host} LIKE 'www.%' THEN substr(${host}, 5) ELSE ${host} END)`;
 }
 
-/** /16 for IPv4 ("86.25"), first three hextets for IPv6. */
-export function networkSql(col = 'ip'): string {
-  const v4 = `substr(${col}, 1, instr(${col}, '.') + instr(substr(${col}, instr(${col}, '.') + 1), '.') - 1)`;
-  const s1 = `substr(${col}, instr(${col}, ':') + 1)`;
-  const s2 = `substr(${s1}, instr(${s1}, ':') + 1)`;
-  const v6 = `substr(${col}, 1, instr(${col}, ':') + instr(${s1}, ':') + instr(${s2}, ':') - 1)`;
-  return `(CASE WHEN instr(${col}, ':') > 0 THEN ${v6} ELSE ${v4} END)`;
-}
-
 const DOW_SQL = `((CAST(strftime('%w', date) AS INTEGER) + 6) % 7)`;
 
 export type Dimension = 'platform' | 'country' | 'city' | 'device_type' | 'device_name' | 'episode' | 'referrer' | 'hour' | 'dow';
@@ -377,7 +371,7 @@ export function totalsQuery(db: D1Database, f: StatsFilters): Query<Totals> {
   const days = filterDays(f);
   return q(
     db,
-    `SELECT COALESCE(SUM(views), 0) AS downloads, COUNT(DISTINCT ip) AS ips, COUNT(DISTINCT episode_id) AS eps,
+    `SELECT COALESCE(SUM(views), 0) AS downloads, COUNT(DISTINCT listener) AS ips, COUNT(DISTINCT episode_id) AS eps,
             COALESCE(SUM(CASE WHEN source = 'youtube' THEN views END), 0) AS yt,
             COALESCE(SUM(CASE WHEN is_complete = 1 THEN views END), 0) AS complete
        FROM downloads WHERE ${w.sql}`,
@@ -515,10 +509,10 @@ export function breakdownQuery(db: D1Database, f: StatsFilters, dim: Dimension, 
   const cond = (DIM_EXTRA[dim] ?? '').replace(/^AND /, '') || '1';
   const all = dim === 'hour' || dim === 'dow';
   // One scan: rows without a value (k IS NULL) only feed the window totals and sort last.
-  const sql = `SELECT k, SUM(views) AS n, COUNT(DISTINCT ip) AS ips, MAX(country_code) AS cc,
+  const sql = `SELECT k, SUM(views) AS n, COUNT(DISTINCT listener) AS ips, MAX(country_code) AS cc,
            SUM(SUM(views)) OVER () AS total,
            SUM(CASE WHEN k IS NOT NULL THEN SUM(views) END) OVER () AS covered
-      FROM (SELECT CASE WHEN ${cond} THEN ${DIM_SQL[dim]} END AS k, views, ip, country_code FROM downloads WHERE ${w.sql})
+      FROM (SELECT CASE WHEN ${cond} THEN ${DIM_SQL[dim]} END AS k, views, listener, country_code FROM downloads WHERE ${w.sql})
      GROUP BY k ORDER BY (k IS NULL), n DESC LIMIT ?`;
   return q(db, sql, [...w.params, (all ? 24 : limit) + 1], (rows) => {
     const total = num(rows[0]?.total);
@@ -609,8 +603,10 @@ export interface RawEvent {
   city: string;
   as_org: string;
   referrer: string;
-  /** Raw IP: mask with maskListeners() before sending to anyone below admin. */
-  ip: string;
+  /** Listener ID ("L-3f9a2c1e04b7"); '' for YouTube rows. */
+  listener: string;
+  /** The raw IP is still held (under 24 hours old), so an admin can reveal it. */
+  ip_held: boolean;
   user_agent: string;
   range: string;
   complete: boolean;
@@ -623,7 +619,8 @@ export interface RawEvent {
 }
 
 const EVENT_COLUMNS = `id, ts, date, hour, episode_id, platform, device_type, device_name, country_code, country_name, region, city, as_org,
-  referrer, ip, user_agent, bytes_start, bytes_end, bytes_total, is_complete, source, views, bot_name, ${CATEGORY_SQL} AS category`;
+  referrer, listener, CASE WHEN ip <> '' AND source = 'media' THEN 1 ELSE 0 END AS ip_held, user_agent, bytes_start, bytes_end, bytes_total,
+  is_complete, source, views, bot_name, ${CATEGORY_SQL} AS category`;
 
 function mapEvent(r: Row, labels: Labels): RawEvent {
   const ep = r.episode_id == null ? undefined : labels.episodes.get(num(r.episode_id));
@@ -648,7 +645,8 @@ function mapEvent(r: Row, labels: Labels): RawEvent {
     city: String(r.city ?? ''),
     as_org: String(r.as_org ?? ''),
     referrer: String(r.referrer ?? ''),
-    ip: yt ? '' : String(r.ip ?? ''),
+    listener: yt ? '' : listenerLabel(String(r.listener ?? '')),
+    ip_held: !yt && num(r.ip_held) === 1,
     user_agent: String(r.user_agent ?? ''),
     range: yt || !num(r.bytes_total) ? '' : `${num(r.bytes_start)}-${num(r.bytes_end)}/${num(r.bytes_total)}`,
     complete: num(r.is_complete) === 1,
@@ -1438,7 +1436,7 @@ export async function episodeSummary(db: D1Database, labels: Labels, episodeId: 
 
 /** Today's counted downloads and listeners. */
 export function quickStatsQuery(db: D1Database, labels: Labels): Query<{ today_downloads: number; today_unique_ips: number }> {
-  return q(db, `SELECT COALESCE(SUM(views), 0) AS n, COUNT(DISTINCT ip) AS ips FROM downloads WHERE date = ? AND is_unique = 1`, [labels.today], (r) => ({
+  return q(db, `SELECT COALESCE(SUM(views), 0) AS n, COUNT(DISTINCT listener) AS ips FROM downloads WHERE date = ? AND is_unique = 1`, [labels.today], (r) => ({
     today_downloads: num(r[0]?.n),
     today_unique_ips: num(r[0]?.ips),
   }));
@@ -1488,19 +1486,14 @@ export async function databaseStats(db: D1Database) {
   };
 }
 
-/** Keyed (HMAC, like maskIp) so the short id can't be brute-forced back to an IP. */
-async function listenerId(ip: string, ua: string, secret: string): Promise<string> {
-  return (await ipHash(`${ip}:${ua}`, secret)).slice(0, 6);
-}
-
 const mb = (n: number) => (n / 1048576).toFixed(1);
 
 /**
  * Most recent audio requests (all categories, YouTube excluded), as the old "recent listens"
- * panels showed them: download_type is bot, duplicate or listen; listener_id is a 6-character
- * keyed hash of IP + user agent (`secret` is the deployment's SECRET_KEY).
+ * panels showed them: download_type is bot, duplicate or listen; listener_id is the listener ID
+ * ("L-3f9a2c1e04b7", a keyed hash of IP + user agent).
  */
-export async function recentDownloads(db: D1Database, labels: Labels, opts: { secret: string; episodeId?: number; limit?: number; showBots?: boolean }) {
+export async function recentDownloads(db: D1Database, labels: Labels, opts: { episodeId?: number; limit?: number; showBots?: boolean }) {
   const limit = Math.max(1, Math.min(500, opts.limit ?? 100));
   const where = [`source = 'media'`, `is_metadata = 0`, `is_filtered = 0`];
   const params: Param[] = [];
@@ -1523,31 +1516,29 @@ export async function recentDownloads(db: D1Database, labels: Labels, opts: { se
       .first<{ n: number }>();
     botsHidden = num(r?.n);
   }
-  const listens = await Promise.all(
-    rows.map(async (r) => {
-      const e = mapEvent(r, labels);
-      const total = num(r.bytes_total);
-      return {
-        timestamp: e.time,
-        episode: e.episode,
-        episode_slug: e.slug,
-        country: e.country_name || 'Unknown',
-        country_code: e.country,
-        country_flag: e.flag || '🌍',
-        city: e.city,
-        platform: e.platform,
-        platform_key: e.platform_key,
-        device: e.device,
-        device_name: e.device_name,
-        referrer: e.referrer,
-        user_agent: e.user_agent,
-        download_type: num(r.is_bot) || isBot(e.user_agent) ? 'bot' : num(r.is_unique) ? 'listen' : 'duplicate',
-        listener_id: e.ip ? await listenerId(e.ip, e.user_agent, opts.secret) : '',
-        byte_range: total ? `${mb(num(r.bytes_start))}-${mb(num(r.bytes_end))}/${mb(total)}MB` : '',
-        complete: e.complete,
-      };
-    }),
-  );
+  const listens = rows.map((r) => {
+    const e = mapEvent(r, labels);
+    const total = num(r.bytes_total);
+    return {
+      timestamp: e.time,
+      episode: e.episode,
+      episode_slug: e.slug,
+      country: e.country_name || 'Unknown',
+      country_code: e.country,
+      country_flag: e.flag || '🌍',
+      city: e.city,
+      platform: e.platform,
+      platform_key: e.platform_key,
+      device: e.device,
+      device_name: e.device_name,
+      referrer: e.referrer,
+      user_agent: e.user_agent,
+      download_type: num(r.is_bot) || isBot(e.user_agent) ? 'bot' : num(r.is_unique) ? 'listen' : 'duplicate',
+      listener_id: e.listener,
+      byte_range: total ? `${mb(num(r.bytes_start))}-${mb(num(r.bytes_end))}/${mb(total)}MB` : '',
+      complete: e.complete,
+    };
+  });
   return { listens, bots_hidden: botsHidden };
 }
 
@@ -1585,15 +1576,13 @@ export interface DownloadLogOptions {
   start?: string;
   end?: string;
   category?: string;
-  /** Free text: matched against user agent, file, referrer, network owner, city (and IP when searchIp). */
+  /** Free text: matched against user agent, file, referrer, network owner and city (never IPs). */
   search?: string;
-  /** Also match `search` against raw IPs. Admins only: anyone else could recover an address digit by digit. */
-  searchIp?: boolean;
   episodeId?: number;
   platform?: string;
   country?: string;
-  /** Exact IP (callers resolve masked listener tokens first, see resolveListener). */
-  ip?: string;
+  /** Stored listener ID (12 hex characters; see parseListener). */
+  listener?: string;
   source?: 'media' | 'youtube' | 'all';
   /** Cursor from the previous page ("ts|id"). */
   before?: string;
@@ -1635,13 +1624,13 @@ export async function downloadLog(db: D1Database, labels: Labels, o: DownloadLog
     where.push('country_code = ?');
     params.push(o.country.toUpperCase());
   }
-  if (o.ip) {
-    where.push('ip = ?');
-    params.push(o.ip);
+  if (o.listener) {
+    where.push('listener = ?');
+    params.push(o.listener);
   }
   if (o.search) {
     const like = `%${o.search.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
-    const cols = ['user_agent', 'filename', 'referrer', 'as_org', 'city', ...(o.searchIp ? ['ip'] : [])];
+    const cols = ['user_agent', 'filename', 'referrer', 'as_org', 'city'];
     where.push(`(${cols.map((col) => `${col} LIKE ? ESCAPE '\\'`).join(' OR ')})`);
     params.push(...cols.map(() => like));
   }
@@ -1665,22 +1654,12 @@ export async function downloadLog(db: D1Database, labels: Labels, o: DownloadLog
   return { entries, next: more && last ? `${last.ts}|${last.id}` : null };
 }
 
-/** Find the IP behind a masked listener token ("86.25.116.x#3f9a2c1e"). */
-export async function resolveListener(db: D1Database, token: string, hash: (ip: string) => Promise<string>): Promise<string | null> {
-  const m = /^(.+?)(?:\.x|::x)#([0-9a-f]{8})$/.exec(token.trim());
-  if (!m) return null;
-  const [, prefix, h] = m;
-  const like = prefix.includes(':') ? `${prefix}:%` : `${prefix}.%`;
-  const rows = (await db.prepare('SELECT DISTINCT ip FROM downloads WHERE ip LIKE ? LIMIT 5000').bind(like).all<{ ip: string }>()).results;
-  for (const r of rows) if ((await hash(r.ip)) === h) return r.ip;
-  return null;
-}
-
 // ---------------------------------------------------------------------------
 // Forensics: who is behind the numbers (bots that slipped through, scrapers, sweeps)
 // ---------------------------------------------------------------------------
 
-const REAL_IP = `source <> 'youtube'`;
+/** Rows with a real listener (YouTube rows carry daily view totals, not requests). */
+const REAL = `source <> 'youtube'`;
 const FORENSIC_SCAN_DAYS = 60;
 const FORENSIC_ANOMALY_DAYS = 45;
 
@@ -1692,10 +1671,11 @@ function topBy<T>(items: Map<string, number>): string {
 }
 
 /**
- * Evidence for "is this growth real?": per-anomaly fingerprints (concentration by IP, network,
- * hour, back-catalogue sweeps), IPs and networks that do not behave like listeners, a referrer
- * audit, outdated browsers and suspect volume. IPs are raw: mask with maskListeners() before
- * showing them to non-admins or sending them to an AI provider.
+ * Evidence for "is this growth real?": per-anomaly fingerprints (concentration by listener,
+ * network, hour, back-catalogue sweeps), listeners and networks that do not behave like real ones,
+ * a referrer audit, outdated browsers and suspect volume. Listeners appear only as listener IDs
+ * (a keyed hash of IP + user agent) and networks as /16 or /48 prefixes, so the result is safe to
+ * show to any stats user and to send to an AI provider.
  */
 export async function forensics(db: D1Database, labels: Labels) {
   const today = labels.today;
@@ -1705,49 +1685,47 @@ export async function forensics(db: D1Database, labels: Labels) {
   const f45 = makeFilters(addDays(today, -(FORENSIC_ANOMALY_DAYS - 1)), today);
   const fAnom = makeFilters(addDays(today, -(FORENSIC_ANOMALY_DAYS + 14)), addDays(today, -1));
   const w45 = whereSql(f45);
-  const net = networkSql('ip');
   const suspect = (f: StatsFilters) =>
     q(
       db,
-      `SELECT COALESCE(SUM(n), 0) AS n, COUNT(DISTINCT ip) AS ips FROM (
-         SELECT ip, date, SUM(views) AS n, COUNT(DISTINCT episode_id) AS e FROM downloads
-          WHERE is_unique = 1 AND date >= ? AND date <= ? AND ${REAL_IP} GROUP BY ip, date)
+      `SELECT COALESCE(SUM(n), 0) AS n, COUNT(DISTINCT listener) AS listeners FROM (
+         SELECT listener, date, SUM(views) AS n, COUNT(DISTINCT episode_id) AS e FROM downloads
+          WHERE is_unique = 1 AND date >= ? AND date <= ? AND ${REAL} GROUP BY listener, date)
         WHERE e >= 10 OR n >= 15`,
       [f.start, f.end],
-      (r) => ({ downloads: num(r[0]?.n), ips: num(r[0]?.ips) }),
+      (r) => ({ downloads: num(r[0]?.n), listeners: num(r[0]?.listeners) }),
     );
 
-  const [t30, tp30, daily, topIpDay, anomalyDaily, ipScan, netScan, netPeaks, refs, outdated, baseline, sus30, susPrev, unknownCountry] = await runQueries(db, [
+  const [t30, tp30, daily, topListenerDay, anomalyDaily, listenerScan, netScan, netPeaks, refs, outdated, baseline, sus30, susPrev, unknownCountry] = await runQueries(db, [
     totalsQuery(db, f30),
     totalsQuery(db, p30),
     q(
       db,
-      `SELECT date, SUM(views) AS n, COUNT(DISTINCT CASE WHEN ${REAL_IP} THEN ip END) AS ips,
+      `SELECT date, SUM(views) AS n, COUNT(DISTINCT CASE WHEN ${REAL} THEN listener END) AS listeners,
               COALESCE(SUM(CASE WHEN source = 'youtube' THEN views END), 0) AS yt
          FROM downloads WHERE ${w45.sql} GROUP BY date ORDER BY date`,
       w45.params,
-      (r) => r.map((x) => ({ date: String(x.date), downloads: num(x.n), ips: num(x.ips), youtube: num(x.yt) })),
+      (r) => r.map((x) => ({ date: String(x.date), downloads: num(x.n), listeners: num(x.listeners), youtube: num(x.yt) })),
     ),
-    q(db, `SELECT date, MAX(n) AS top FROM (SELECT date, ip, COUNT(*) AS n FROM downloads WHERE ${w45.sql} AND ${REAL_IP} GROUP BY date, ip) GROUP BY date`, w45.params, (r) =>
+    q(db, `SELECT date, MAX(n) AS top FROM (SELECT date, listener, COUNT(*) AS n FROM downloads WHERE ${w45.sql} AND ${REAL} GROUP BY date, listener) GROUP BY date`, w45.params, (r) =>
       new Map(r.map((x) => [String(x.date), num(x.top)])),
     ),
     dailyQuery(db, fAnom),
     q(
       db,
-      `WITH per AS (SELECT ip, date, COUNT(*) AS n, COUNT(DISTINCT episode_id) AS e FROM downloads
-                     WHERE is_unique = 1 AND date >= ? AND date <= ? AND ${REAL_IP} GROUP BY ip, date)
-       SELECT ip, SUM(n) AS total, MAX(n) AS peak, MAX(e) AS peak_eps, COUNT(*) AS days FROM per
-        GROUP BY ip HAVING MAX(e) >= 10 OR MAX(n) >= 15 ORDER BY total DESC LIMIT 15`,
+      `WITH per AS (SELECT listener, date, COUNT(*) AS n, COUNT(DISTINCT episode_id) AS e FROM downloads
+                     WHERE is_unique = 1 AND date >= ? AND date <= ? AND ${REAL} GROUP BY listener, date)
+       SELECT listener, SUM(n) AS total, MAX(n) AS peak, MAX(e) AS peak_eps, COUNT(*) AS days FROM per
+        GROUP BY listener HAVING MAX(e) >= 10 OR MAX(n) >= 15 ORDER BY total DESC LIMIT 15`,
       [scanStart, today],
       (r) => r,
     ),
     q(
       db,
-      `SELECT ${net} AS net, COUNT(*) AS n, COUNT(DISTINCT ip) AS ips, COUNT(DISTINCT user_agent) AS uas,
-              COUNT(DISTINCT episode_id) AS eps, COUNT(DISTINCT date) AS days, group_concat(DISTINCT country_code) AS countries,
-              COUNT(DISTINCT ip || '|' || user_agent) AS pairs
-         FROM downloads WHERE is_unique = 1 AND date >= ? AND date <= ? AND ${REAL_IP}
-        GROUP BY net HAVING COUNT(*) >= 25 ORDER BY n DESC LIMIT 40`,
+      `SELECT network AS net, COUNT(*) AS n, COUNT(DISTINCT listener) AS listeners, COUNT(DISTINCT user_agent) AS uas,
+              COUNT(DISTINCT episode_id) AS eps, COUNT(DISTINCT date) AS days, group_concat(DISTINCT country_code) AS countries
+         FROM downloads WHERE is_unique = 1 AND date >= ? AND date <= ? AND ${REAL} AND network <> ''
+        GROUP BY network HAVING COUNT(*) >= 25 ORDER BY n DESC LIMIT 40`,
       [scanStart, today],
       (r) => r,
     ),
@@ -1755,15 +1733,15 @@ export async function forensics(db: D1Database, labels: Labels) {
       db,
       `SELECT net, date, n FROM (
          SELECT net, date, n, ROW_NUMBER() OVER (PARTITION BY net ORDER BY n DESC) AS rn FROM (
-           SELECT ${net} AS net, date, COUNT(*) AS n FROM downloads
-            WHERE is_unique = 1 AND date >= ? AND date <= ? AND ${REAL_IP} GROUP BY net, date))
+           SELECT network AS net, date, COUNT(*) AS n FROM downloads
+            WHERE is_unique = 1 AND date >= ? AND date <= ? AND ${REAL} AND network <> '' GROUP BY network, date))
         WHERE rn = 1`,
       [scanStart, today],
       (r) => new Map(r.map((x) => [String(x.net), { date: String(x.date), n: num(x.n) }])),
     ),
     q(
       db,
-      `SELECT referrer, COUNT(*) AS n, COUNT(DISTINCT ip) AS ips, COUNT(DISTINCT user_agent) AS uas, COUNT(DISTINCT date) AS days,
+      `SELECT referrer, COUNT(*) AS n, COUNT(DISTINCT listener) AS listeners, COUNT(DISTINCT user_agent) AS uas, COUNT(DISTINCT date) AS days,
               group_concat(DISTINCT country_code) AS countries, COUNT(DISTINCT episode_id) AS eps
          FROM downloads WHERE is_unique = 1 AND date >= ? AND date <= ? AND referrer IS NOT NULL AND trim(referrer) NOT IN ('', '-')
         GROUP BY referrer ORDER BY n DESC LIMIT 15`,
@@ -1772,25 +1750,25 @@ export async function forensics(db: D1Database, labels: Labels) {
     ),
     q(
       db,
-      `SELECT COUNT(*) AS n, COUNT(DISTINCT ip) AS ips,
-              (SELECT user_agent FROM downloads WHERE is_unique = 1 AND date >= ?1 AND date <= ?2 AND ${REAL_IP} AND (
+      `SELECT COUNT(*) AS n, COUNT(DISTINCT listener) AS listeners,
+              (SELECT user_agent FROM downloads WHERE is_unique = 1 AND date >= ?1 AND date <= ?2 AND ${REAL} AND (
                  (instr(user_agent, 'Firefox/') > 0 AND CAST(substr(user_agent, instr(user_agent, 'Firefox/') + 8, 4) AS INTEGER) < 100)
                  OR (instr(user_agent, 'Chrome/') > 0 AND CAST(substr(user_agent, instr(user_agent, 'Chrome/') + 7, 4) AS INTEGER) < 100))
                GROUP BY user_agent ORDER BY COUNT(*) DESC LIMIT 1) AS example
-         FROM downloads WHERE is_unique = 1 AND date >= ?1 AND date <= ?2 AND ${REAL_IP} AND (
+         FROM downloads WHERE is_unique = 1 AND date >= ?1 AND date <= ?2 AND ${REAL} AND (
                (instr(user_agent, 'Firefox/') > 0 AND CAST(substr(user_agent, instr(user_agent, 'Firefox/') + 8, 4) AS INTEGER) < 100)
             OR (instr(user_agent, 'Chrome/') > 0 AND CAST(substr(user_agent, instr(user_agent, 'Chrome/') + 7, 4) AS INTEGER) < 100))`,
       [scanStart, today],
-      (r) => ({ downloads: num(r[0]?.n), ips: num(r[0]?.ips), example: String(r[0]?.example ?? '') }),
+      (r) => ({ downloads: num(r[0]?.n), listeners: num(r[0]?.listeners), example: String(r[0]?.example ?? '') }),
     ),
-    q(db, `SELECT COUNT(*) AS n FROM downloads WHERE is_unique = 1 AND date >= ? AND date <= ? AND ${REAL_IP} GROUP BY ip, date`, [scanStart, today], (r) => {
+    q(db, `SELECT COUNT(*) AS n FROM downloads WHERE is_unique = 1 AND date >= ? AND date <= ? AND ${REAL} GROUP BY listener, date`, [scanStart, today], (r) => {
       const vals = r.map((x) => num(x.n)).sort((a, b) => a - b);
       if (!vals.length) return null;
-      return { median: median(vals), p95: vals[Math.floor(vals.length * 0.95)], p99: vals[Math.floor(vals.length * 0.99)], ip_days: vals.length };
+      return { median: median(vals), p95: vals[Math.floor(vals.length * 0.95)], p99: vals[Math.floor(vals.length * 0.99)], listener_days: vals.length };
     }),
     suspect(f30),
     suspect(p30),
-    q(db, `SELECT COUNT(*) AS n FROM downloads WHERE ${whereSql(f30).sql} AND country_code = '' AND ${REAL_IP}`, whereSql(f30).params, (r) => num(r[0]?.n)),
+    q(db, `SELECT COUNT(*) AS n FROM downloads WHERE ${whereSql(f30).sql} AND country_code = '' AND ${REAL}`, whereSql(f30).params, (r) => num(r[0]?.n)),
   ] as const);
 
   // Fingerprint each spike or dip.
@@ -1798,30 +1776,30 @@ export async function forensics(db: D1Database, labels: Labels) {
   const fpQueries = anomalyRows.flatMap((a) => {
     const w = whereSql(makeFilters(a.date, a.date));
     return [
-      q(db, `SELECT ip, COUNT(*) AS n, COUNT(DISTINCT episode_id) AS eps, COUNT(DISTINCT user_agent) AS uas, MAX(country_code) AS cc,
+      q(db, `SELECT listener, COUNT(*) AS n, COUNT(DISTINCT episode_id) AS eps, MAX(country_code) AS cc,
                     MIN(ts) AS first, MAX(ts) AS last, MAX(user_agent) AS ua, MAX(referrer) AS ref
-               FROM downloads WHERE ${w.sql} AND ${REAL_IP} GROUP BY ip ORDER BY n DESC LIMIT 3`, w.params, (r) => r),
-      q(db, `SELECT ${net} AS net, COUNT(*) AS n, COUNT(DISTINCT ip) AS ips, COUNT(DISTINCT user_agent) AS uas,
+               FROM downloads WHERE ${w.sql} AND ${REAL} GROUP BY listener ORDER BY n DESC LIMIT 3`, w.params, (r) => r),
+      q(db, `SELECT network AS net, COUNT(*) AS n, COUNT(DISTINCT listener) AS listeners, COUNT(DISTINCT user_agent) AS uas,
                     COUNT(DISTINCT episode_id) AS eps, group_concat(DISTINCT country_code) AS countries
-               FROM downloads WHERE ${w.sql} AND ${REAL_IP} GROUP BY net ORDER BY n DESC LIMIT 3`, w.params, (r) => r),
-      q(db, `SELECT COUNT(*) AS n, COUNT(DISTINCT ip) AS ips,
-                    (SELECT hour || ':' || COUNT(*) FROM downloads WHERE ${w.sql} AND ${REAL_IP} GROUP BY hour ORDER BY COUNT(*) DESC LIMIT 1) AS peak
-               FROM downloads WHERE ${w.sql} AND ${REAL_IP}`, [...w.params, ...w.params], (r) => r[0] ?? {}),
-      q(db, `SELECT COUNT(*) AS ips, COALESCE(SUM(n), 0) AS n FROM (
-               SELECT ip, COUNT(*) AS n, COUNT(DISTINCT episode_id) AS e FROM downloads WHERE ${w.sql} AND ${REAL_IP} GROUP BY ip) WHERE e >= 10`, w.params, (r) => r[0] ?? {}),
+               FROM downloads WHERE ${w.sql} AND ${REAL} AND network <> '' GROUP BY network ORDER BY n DESC LIMIT 3`, w.params, (r) => r),
+      q(db, `SELECT COUNT(*) AS n, COUNT(DISTINCT listener) AS listeners,
+                    (SELECT hour || ':' || COUNT(*) FROM downloads WHERE ${w.sql} AND ${REAL} GROUP BY hour ORDER BY COUNT(*) DESC LIMIT 1) AS peak
+               FROM downloads WHERE ${w.sql} AND ${REAL}`, [...w.params, ...w.params], (r) => r[0] ?? {}),
+      q(db, `SELECT COUNT(*) AS listeners, COALESCE(SUM(n), 0) AS n FROM (
+               SELECT listener, COUNT(*) AS n, COUNT(DISTINCT episode_id) AS e FROM downloads WHERE ${w.sql} AND ${REAL} GROUP BY listener) WHERE e >= 10`, w.params, (r) => r[0] ?? {}),
       q(db, `SELECT episode_id, SUM(views) AS n FROM downloads WHERE ${w.sql} AND episode_id IS NOT NULL GROUP BY episode_id`, w.params, (r) => r),
     ];
   });
-  // Per-IP detail for the IP scan.
-  const scanIps = ipScan.map((r) => String(r.ip));
-  const detailQueries = scanIps.length
+  // Per-listener detail for the listener scan.
+  const scanIds = listenerScan.map((r) => String(r.listener));
+  const detailQueries = scanIds.length
     ? [
-        q(db, `SELECT ip, user_agent, referrer, platform, country_code, is_complete, COUNT(*) AS n FROM downloads
-                WHERE is_unique = 1 AND date >= ? AND date <= ? AND ip IN (${scanIps.map(() => '?').join(', ')})
-                GROUP BY ip, user_agent, referrer, platform, country_code, is_complete`, [scanStart, today, ...scanIps], (r) => r),
-        q(db, `SELECT ip, date, COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM downloads
-                WHERE is_unique = 1 AND date >= ? AND date <= ? AND ip IN (${scanIps.map(() => '?').join(', ')})
-                GROUP BY ip, date`, [scanStart, today, ...scanIps], (r) => r),
+        q(db, `SELECT listener, user_agent, referrer, platform, country_code, is_complete, COUNT(*) AS n FROM downloads
+                WHERE is_unique = 1 AND date >= ? AND date <= ? AND listener IN (${scanIds.map(() => '?').join(', ')})
+                GROUP BY listener, user_agent, referrer, platform, country_code, is_complete`, [scanStart, today, ...scanIds], (r) => r),
+        q(db, `SELECT listener, date, COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM downloads
+                WHERE is_unique = 1 AND date >= ? AND date <= ? AND listener IN (${scanIds.map(() => '?').join(', ')})
+                GROUP BY listener, date`, [scanStart, today, ...scanIds], (r) => r),
       ]
     : [];
   const more = (await runQueries(db, [...fpQueries, ...detailQueries])) as Row[][];
@@ -1832,11 +1810,10 @@ export async function forensics(db: D1Database, labels: Labels) {
     const p = zonedParts(d, labels.tz);
     return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
   };
-  const netLabel = (n: string) => (n.includes(':') ? `${n}::/48` : `${n}.x.x`);
   const fingerprints = anomalyRows.map((a, i) => {
-    const [topIps, topNets, sumRows, sweep, eps] = more.slice(i * 5, i * 5 + 5) as unknown as [Row[], Row[], Row, Row, Row[]];
+    const [topListeners, topNets, sumRows, sweep, eps] = more.slice(i * 5, i * 5 + 5) as unknown as [Row[], Row[], Row, Row, Row[]];
     const real = num(sumRows.n);
-    const ips = num(sumRows.ips);
+    const listeners = num(sumRows.listeners);
     const [ph, pn] = String(sumRows.peak ?? '').split(':');
     const dayTotal = (eps as Row[]).reduce((s, r) => s + num(r.n), 0);
     const cutoff = toIso(new Date(Date.parse(a.date + 'T00:00:00Z') - 30 * 86400_000));
@@ -1847,28 +1824,28 @@ export async function forensics(db: D1Database, labels: Labels) {
     return {
       ...a,
       releases: releases(labels, { start: a.date, end: a.date }).map((r) => r.title),
-      real_ip_downloads: real,
-      ips,
-      per_ip: ips ? Math.round((real / ips) * 100) / 100 : 0,
-      top_ips: topIps.map((r) => ({
-        ip: String(r.ip), downloads: num(r.n), episodes: num(r.eps), user_agents: num(r.uas), country: String(r.cc ?? ''),
+      real_downloads: real,
+      listeners,
+      per_listener: listeners ? Math.round((real / listeners) * 100) / 100 : 0,
+      top_listeners: topListeners.map((r) => ({
+        listener: listenerLabel(String(r.listener ?? '')), downloads: num(r.n), episodes: num(r.eps), country: String(r.cc ?? ''),
         first: hhmm(r.first), last: hhmm(r.last), user_agent: String(r.ua ?? ''), referrer: String(r.ref ?? ''),
       })),
       top_networks: topNets.map((r) => ({
-        net: netLabel(String(r.net ?? '')), downloads: num(r.n), ips: num(r.ips), user_agents: num(r.uas), episodes: num(r.eps), countries: String(r.countries ?? ''),
+        net: networkLabel(String(r.net ?? '')), downloads: num(r.n), listeners: num(r.listeners), user_agents: num(r.uas), episodes: num(r.eps), countries: String(r.countries ?? ''),
       })),
       peak_hour: ph !== undefined && ph !== '' ? { hour: Number(ph), downloads: Number(pn) } : null,
-      sweeper_ips: num(sweep.ips),
+      sweeper_listeners: num(sweep.listeners),
       sweeper_downloads: num(sweep.n),
       distinct_episodes: eps.length,
       back_catalogue_share: dayTotal ? Math.round((back / dayTotal) * 100) : 0,
     };
   });
 
-  const [ipDetail, ipDays] = (detailQueries.length ? more.slice(fpQueries.length) : [[], []]) as [Row[], Row[]];
-  const ipScanOut = ipScan.map((r) => {
-    const ip = String(r.ip);
-    const det = ipDetail.filter((x) => x.ip === ip);
+  const [listenerDetail, listenerDays] = (detailQueries.length ? more.slice(fpQueries.length) : [[], []]) as [Row[], Row[]];
+  const listenerScanOut = listenerScan.map((r) => {
+    const id = String(r.listener);
+    const det = listenerDetail.filter((x) => x.listener === id);
     const tally = (field: string) => {
       const m = new Map<string, number>();
       for (const x of det) m.set(String(x[field] ?? ''), (m.get(String(x[field] ?? '')) ?? 0) + num(x.n));
@@ -1876,18 +1853,17 @@ export async function forensics(db: D1Database, labels: Labels) {
     };
     const uas = tally('user_agent');
     const complete = det.filter((x) => num(x.is_complete) === 1).reduce((s, x) => s + num(x.n), 0);
-    const days = ipDays.filter((x) => x.ip === ip).sort((a, b) => num(b.n) - num(a.n));
+    const days = listenerDays.filter((x) => x.listener === id).sort((a, b) => num(b.n) - num(a.n));
     const peak = days[0];
     const total = num(r.total);
     return {
-      ip,
+      listener: listenerLabel(id),
       country: topBy(tally('country_code')) || '??',
       total,
       peak_day_downloads: num(r.peak),
       peak_day_episodes: num(r.peak_eps),
       active_days: num(r.days),
-      user_agents: uas.size,
-      main_user_agent: topBy(uas),
+      user_agent: topBy(uas),
       main_referrer: topBy(tally('referrer')) || '-',
       platform: platformLabel(topBy(tally('platform'))),
       whole_file_share: total ? Math.round((complete / total) * 100) : 0,
@@ -1898,14 +1874,14 @@ export async function forensics(db: D1Database, labels: Labels) {
   const networks = netScan
     .map((r) => {
       const n = num(r.n);
-      const ips = num(r.ips) || 1;
+      const listeners = num(r.listeners) || 1;
       const peak = netPeaks.get(String(r.net)) ?? { date: '', n: 0 };
       const reasons: string[] = [];
-      if (peak.n / n >= 0.5 && peak.n >= 25 && n / ips >= 2) reasons.push(`${Math.round((peak.n / n) * 100)}% on ${peak.date}`);
-      if (n / ips >= 5) reasons.push(`${Math.round(n / ips)} downloads per IP`);
-      if (num(r.pairs) / ips >= 2) reasons.push(`each IP used ${(num(r.pairs) / ips).toFixed(1)} user agents on average (${num(r.uas)} distinct)`);
+      if (peak.n / n >= 0.5 && peak.n >= 25 && n / listeners >= 2) reasons.push(`${Math.round((peak.n / n) * 100)}% on ${peak.date}`);
+      if (n / listeners >= 5) reasons.push(`${Math.round(n / listeners)} downloads per listener`);
+      if (num(r.uas) >= 10 && num(r.uas) / listeners >= 0.9 && n / listeners >= 2) reasons.push(`${num(r.uas)} different user agents, nearly one per listener`);
       if (num(r.eps) >= 15 && num(r.days) <= 3) reasons.push(`${num(r.eps)} episodes in ${num(r.days)} day(s)`);
-      return { net: netLabel(String(r.net ?? '')), countries: String(r.countries ?? ''), downloads: n, ips: num(r.ips), user_agents: num(r.uas), episodes: num(r.eps), days: num(r.days), reasons };
+      return { net: networkLabel(String(r.net ?? '')), countries: String(r.countries ?? ''), downloads: n, listeners: num(r.listeners), user_agents: num(r.uas), episodes: num(r.eps), days: num(r.days), reasons };
     })
     .filter((x) => x.reasons.length)
     .slice(0, 12);
@@ -1914,9 +1890,9 @@ export async function forensics(db: D1Database, labels: Labels) {
     const ref = String(r.referrer);
     const notes: string[] = [];
     if (!ref.includes('://')) notes.push('no scheme (browsers send full URLs like https://www.google.com/)');
-    if (num(r.ips) === 1 && num(r.n) >= 10) notes.push('single IP');
+    if (num(r.listeners) === 1 && num(r.n) >= 10) notes.push('single listener');
     if (num(r.eps) >= 10 && num(r.days) === 1) notes.push(`${num(r.eps)} episodes in one day`);
-    return { referrer: ref.slice(0, 120), downloads: num(r.n), ips: num(r.ips), user_agents: num(r.uas), days: num(r.days), countries: String(r.countries ?? ''), notes };
+    return { referrer: ref.slice(0, 120), downloads: num(r.n), listeners: num(r.listeners), user_agents: num(r.uas), days: num(r.days), countries: String(r.countries ?? ''), notes };
   });
 
   return {
@@ -1927,16 +1903,16 @@ export async function forensics(db: D1Database, labels: Labels) {
       downloads_prev_30: tp30.downloads,
       listeners_30: t30.unique_ips,
       suspect_30: sus30.downloads,
-      suspect_ips_30: sus30.ips,
+      suspect_listeners_30: sus30.listeners,
       suspect_prev_30: susPrev.downloads,
       unknown_country_30: unknownCountry,
       anomalies: fingerprints.length,
-      flagged_ips: ipScanOut.length,
+      flagged_listeners: listenerScanOut.length,
       flagged_networks: networks.length,
     },
-    daily: daily.map((d) => ({ ...d, top_ip_downloads: topIpDay.get(d.date) ?? 0 })),
+    daily: daily.map((d) => ({ ...d, top_listener_downloads: topListenerDay.get(d.date) ?? 0 })),
     anomalies: fingerprints,
-    ip_scan: ipScanOut,
+    listener_scan: listenerScanOut,
     networks,
     referrers,
     outdated_browsers: outdated,
@@ -1945,14 +1921,6 @@ export async function forensics(db: D1Database, labels: Labels) {
 }
 
 export type Forensics = Awaited<ReturnType<typeof forensics>>;
-
-/** Masks every listener IP in a forensics result (for non-admins and AI providers). */
-export async function maskForensics(data: Forensics, mask: (ip: string) => Promise<string>): Promise<Forensics> {
-  const out = structuredClone(data);
-  for (const a of out.anomalies) for (const t of a.top_ips) t.ip = await mask(t.ip);
-  for (const r of out.ip_scan) r.ip = await mask(r.ip);
-  return out;
-}
 
 /** Markdown evidence brief from forensics() (for AI analysis or a download). */
 export function forensicsMarkdown(d: Forensics, podcastTitle = ''): string {
@@ -1963,32 +1931,33 @@ export function forensicsMarkdown(d: Forensics, podcastTitle = ''): string {
       : '(none)';
   const s = d.summary;
   L.push(`# Download evidence brief${podcastTitle ? `: ${podcastTitle}` : ''}`, '', `Generated ${d.generated_at}. Times are ${d.timezone}.`, '');
+  L.push('A listener is one IP address and app (user agent), shown as a keyed listener ID; no IP addresses are included.', '');
   L.push('## Summary');
-  L.push(`- Last 30 days: ${s.downloads_30} downloads (previous 30: ${s.downloads_prev_30}), ${s.listeners_30} listener IPs.`);
-  L.push(`- Suspect volume (IP-days with ≥10 episodes or ≥15 files): ${s.suspect_30} downloads from ${s.suspect_ips_30} IPs (previous 30: ${s.suspect_prev_30}).`);
+  L.push(`- Last 30 days: ${s.downloads_30} downloads (previous 30: ${s.downloads_prev_30}), ${s.listeners_30} listeners.`);
+  L.push(`- Suspect volume (listener-days with ≥10 episodes or ≥15 files): ${s.suspect_30} downloads from ${s.suspect_listeners_30} listeners (previous 30: ${s.suspect_prev_30}).`);
   L.push(`- Downloads without a country: ${s.unknown_country_30}.`, '');
   L.push('## Daily downloads (last 45 days)');
-  L.push(table(['Date', 'Downloads', 'Listener IPs', 'YouTube', 'Top IP'], d.daily.map((x) => [x.date, x.downloads, x.ips, x.youtube, x.top_ip_downloads])), '');
+  L.push(table(['Date', 'Downloads', 'Listeners', 'YouTube', 'Top listener'], d.daily.map((x) => [x.date, x.downloads, x.listeners, x.youtube, x.top_listener_downloads])), '');
   L.push('## Spikes and dips');
   if (!d.anomalies.length) L.push('(none detected)');
   for (const a of d.anomalies) {
     L.push(`### ${a.date}: ${a.kind.toUpperCase()}, ${a.downloads} downloads vs a typical ${a.typical}`);
     if (a.releases.length) L.push(`- Released that day: ${a.releases.join('; ')}`);
-    L.push(`- Concentration: ${a.ips} IPs, ${a.per_ip} downloads per IP; ${a.distinct_episodes} episodes; back catalogue ${a.back_catalogue_share}% of the day.`);
+    L.push(`- Concentration: ${a.listeners} listeners, ${a.per_listener} downloads per listener; ${a.distinct_episodes} episodes; back catalogue ${a.back_catalogue_share}% of the day.`);
     if (a.peak_hour) L.push(`- Busiest hour ${String(a.peak_hour.hour).padStart(2, '0')}:00 with ${a.peak_hour.downloads} downloads.`);
-    if (a.sweeper_ips) L.push(`- ${a.sweeper_ips} IP(s) fetched ≥10 different episodes, ${a.sweeper_downloads} downloads.`);
-    for (const t of a.top_ips.slice(0, 2)) L.push(`- Top IP ${t.ip} (${t.country}): ${t.downloads} files, ${t.episodes} episodes, ${t.user_agents} user agent(s), ${t.first}–${t.last}, UA "${t.user_agent.slice(0, 70)}"`);
-    for (const t of a.top_networks.slice(0, 2)) L.push(`- Top network ${t.net} (${t.countries}): ${t.downloads} files from ${t.ips} IPs, ${t.user_agents} user agents, ${t.episodes} episodes`);
+    if (a.sweeper_listeners) L.push(`- ${a.sweeper_listeners} listener(s) fetched ≥10 different episodes, ${a.sweeper_downloads} downloads.`);
+    for (const t of a.top_listeners.slice(0, 2)) L.push(`- Top listener ${t.listener} (${t.country}): ${t.downloads} files, ${t.episodes} episodes, ${t.first}–${t.last}, UA "${t.user_agent.slice(0, 70)}"`);
+    for (const t of a.top_networks.slice(0, 2)) L.push(`- Top network ${t.net} (${t.countries}): ${t.downloads} files from ${t.listeners} listeners, ${t.user_agents} user agents, ${t.episodes} episodes`);
   }
-  L.push('', '## IPs that do not behave like listeners (last 60 days)');
-  L.push(table(['IP', 'Country', 'Total', 'Peak day', 'Peak-day episodes', 'Days', 'UAs', 'Main UA', 'Referrer', 'Platform', 'Whole file'],
-    d.ip_scan.map((r) => [r.ip, r.country, r.total, r.peak_day_downloads, r.peak_day_episodes, r.active_days, r.user_agents, r.main_user_agent.slice(0, 55), r.main_referrer, r.platform, `${r.whole_file_share}%`])));
+  L.push('', '## Listeners that do not behave like real ones (last 60 days)');
+  L.push(table(['Listener', 'Country', 'Total', 'Peak day', 'Peak-day episodes', 'Days', 'User agent', 'Referrer', 'Platform', 'Whole file'],
+    d.listener_scan.map((r) => [r.listener, r.country, r.total, r.peak_day_downloads, r.peak_day_episodes, r.active_days, r.user_agent.slice(0, 55), r.main_referrer, r.platform, `${r.whole_file_share}%`])));
   L.push('', '## Networks with automated-looking traffic');
-  L.push(table(['Network', 'Countries', 'Downloads', 'IPs', 'UAs', 'Episodes', 'Days', 'Why'], d.networks.map((n) => [n.net, n.countries, n.downloads, n.ips, n.user_agents, n.episodes, n.days, n.reasons.join('; ')])));
+  L.push(table(['Network', 'Countries', 'Downloads', 'Listeners', 'UAs', 'Episodes', 'Days', 'Why'], d.networks.map((n) => [n.net, n.countries, n.downloads, n.listeners, n.user_agents, n.episodes, n.days, n.reasons.join('; ')])));
   L.push('', '## Referrers');
-  L.push(table(['Referrer', 'Downloads', 'IPs', 'UAs', 'Days', 'Countries', 'Notes'], d.referrers.map((r) => [r.referrer.slice(0, 60), r.downloads, r.ips, r.user_agents, r.days, r.countries, r.notes.join('; ') || '-'])));
-  L.push('', `## Outdated browsers\n${d.outdated_browsers.downloads} downloads from ${d.outdated_browsers.ips} IPs${d.outdated_browsers.example ? `, most commonly "${d.outdated_browsers.example.slice(0, 80)}"` : ''}.`);
-  if (d.listener_baseline) L.push('', `Typical listener: median ${d.listener_baseline.median} downloads per IP per day (95th percentile ${d.listener_baseline.p95}, 99th ${d.listener_baseline.p99}).`);
-  L.push('', '## Caveats', '- Downloads count once per episode + IP + user agent per day, so one machine rotating user agents is counted several times.', '- YouTube views carry no IP, time of day or city.', '- Country and city come from Cloudflare (request.cf).');
+  L.push(table(['Referrer', 'Downloads', 'Listeners', 'UAs', 'Days', 'Countries', 'Notes'], d.referrers.map((r) => [r.referrer.slice(0, 60), r.downloads, r.listeners, r.user_agents, r.days, r.countries, r.notes.join('; ') || '-'])));
+  L.push('', `## Outdated browsers\n${d.outdated_browsers.downloads} downloads from ${d.outdated_browsers.listeners} listeners${d.outdated_browsers.example ? `, most commonly "${d.outdated_browsers.example.slice(0, 80)}"` : ''}.`);
+  if (d.listener_baseline) L.push('', `Typical listener: median ${d.listener_baseline.median} downloads per listener per day (95th percentile ${d.listener_baseline.p95}, 99th ${d.listener_baseline.p99}).`);
+  L.push('', '## Caveats', '- Downloads count once per episode + listener (IP address + user agent) per day, so one machine rotating user agents is counted several times and shows up as several listeners.', '- YouTube views carry no listener, time of day or city.', '- Country and city come from Cloudflare (request.cf).');
   return L.join('\n');
 }

@@ -29,7 +29,7 @@
   ],
 
   "triggers": {
-    // Every 5 minutes: due social posts, scheduled-episode pings, transcript checks.
+    // Every 5 minutes: due social posts, scheduled-episode pings, transcript checks, listener-privacy scrub.
     // Hourly at :07: YouTube sync window, housekeeping.
     "crons": ["*/5 * * * *", "7 * * * *"]
   },

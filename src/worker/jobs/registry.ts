@@ -7,6 +7,7 @@ import { importFeedJob } from '../api/import-feed';
 import { youtubeSyncJob } from '../integrations/youtube/jobs';
 import { socialPublishJob, socialGenerateJob } from '../integrations/social/jobs';
 import { reclassifyJob } from '../stats/reclassify';
+import { BACKFILL_JOB, privacyBackfillJob } from '../stats/scrub';
 
 export const JOB_HANDLERS: Record<string, JobHandler> = {
   transcribe: transcribeJob,
@@ -17,4 +18,5 @@ export const JOB_HANDLERS: Record<string, JobHandler> = {
   social_publish: socialPublishJob,
   social_generate: socialGenerateJob,
   reclassify_downloads: reclassifyJob,
+  [BACKFILL_JOB]: privacyBackfillJob,
 };

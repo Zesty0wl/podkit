@@ -8,6 +8,8 @@ import { AiError, generate, generateWithRetry, isTransientAiError, pickAnalysisM
 import { fillTemplate, FORMAT_GUIDE } from '../src/worker/integrations/zen/prompts';
 import { correctMetadataBlock, descriptionToHtml, durationLabel, releaseLabel } from '../src/worker/integrations/zen/description';
 import { buildEvidenceBrief } from '../src/worker/integrations/zen/brief-evidence';
+import { listenerHash, listenerLabel } from '../src/worker/stats/privacy';
+import { scrubAll } from '../src/worker/stats/scrub';
 import { buildCatalogueBrief, nextCodes, parseTitle } from '../src/worker/integrations/zen/brief-catalogue';
 import { zenJob } from '../src/worker/integrations/zen/jobs';
 import { markdownToTree, parseChart, type MdNode } from '../src/shared/zen-markdown';
@@ -237,19 +239,24 @@ describe('Zen briefs', () => {
     }
     stmts.push(ins.bind(`${day(-3)}T12:00:00Z`, day(-3), 12, epIds[0], '', '', '', 'youtube', 'youtube', ''));
     for (let i = 0; i < stmts.length; i += 200) await env.DB.batch(stmts.slice(i, i + 200));
+    // Give the rows listener IDs (as the privacy scrub would) and blank IPs older than a day.
+    await scrubAll(env.DB, env.SECRET_KEY, new Date('2026-11-27T18:00:00Z'));
   });
 
-  it('builds an evidence brief that flags the scraper and masks IPs', async () => {
+  it('builds an evidence brief that flags the scraper and contains no IP addresses', async () => {
     const { brief, summary } = await buildEvidenceBrief(env, new Date('2026-11-27T18:00:00Z'));
     expect(brief).toContain('## 1. Headline numbers');
     expect(brief).toContain('## 3. Spikes and dips');
     expect(brief).toMatch(/2026-11-22 \(Sunday\): SPIKE/);
-    expect(brief).toContain('203.0.113.x#');
-    expect(brief).not.toContain('203.0.113.7');
+    // The scraper appears by its listener ID only: no address and no part of one beyond the /16.
+    expect(brief).toContain(listenerLabel(await listenerHash('203.0.113.7', 'GuzzleHttp/7', env.SECRET_KEY)));
+    expect(brief).not.toContain('203.0.113');
+    expect(brief).not.toMatch(/198\.51\.\d+\./);
+    expect(brief).not.toMatch(/\d+\.\d+\.\d+\./);
     expect(brief).toContain('GuzzleHttp/7');
     expect(brief).toContain('no scheme');
     expect(summary.suspect_30).toBeGreaterThanOrEqual(40);
-    expect(summary.flagged_ips).toBeGreaterThanOrEqual(1);
+    expect(summary.flagged_listeners).toBeGreaterThanOrEqual(1);
   });
 
   it('builds a catalogue brief with launch windows, artists and next codes', async () => {

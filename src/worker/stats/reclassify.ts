@@ -10,7 +10,7 @@
  *  - platform, device type and device name are rewritten;
  *  - rows that are now bots stop counting (is_bot = 1, is_unique = 0);
  *  - rows that are no longer bots (bot rows are only kept for 30 days) get their metadata flag
- *    back and are counted again, once per episode, IP address and day, as when they were recorded.
+ *    back and are counted again, once per episode, listener and day, as when they were recorded.
  * Rows from excluded IPs, rows without a user agent and rows from blocked networks are left as they
  * are: those rules don't depend on the lists' app and bot entries.
  */
@@ -173,13 +173,13 @@ function updates(db: D1Database, ua: string, t: Target, ch: ReturnType<typeof ch
             WHERE user_agent = ?1 AND source = 'media' AND is_filtered = 0 AND is_bot = 1 AND ${keepFlag}`,
         )
         .bind(ua),
-      // Count the first request per episode, IP and day, as recordDownload would have.
+      // Count the first request per episode, listener and day, as recordDownload would have.
       db
         .prepare(
           `UPDATE downloads SET is_unique = 1 WHERE id IN (
              SELECT MIN(id) FROM downloads
               WHERE user_agent = ?1 AND source = 'media' AND is_bot = 0 AND is_filtered = 0 AND is_metadata = 0 AND episode_id IS NOT NULL
-              GROUP BY ip, episode_id, date HAVING MAX(is_unique) = 0)`,
+              GROUP BY listener, episode_id, date HAVING MAX(is_unique) = 0)`,
         )
         .bind(ua),
     );

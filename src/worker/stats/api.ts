@@ -1,14 +1,20 @@
 /**
  * /api/stats: download analytics for the admin console, MCP and AI tools. Every route needs the
- * report role. Listener IPs are masked ("86.25.116.x#3f9a2c1e") for everyone except admins.
+ * report role. Listeners appear as listener IDs ("L-3f9a2c1e04b7", a keyed hash of IP + user agent)
+ * for everyone, admins included. The one way to see an IP address is POST /downloads/:id/ip: admins
+ * signed in to the console, within 24 hours of the request, and every use is written to the
+ * activity log (see privacy.ts).
  * Query parameters shared by the slice endpoints: start, end (YYYY-MM-DD, show timezone),
  * range (7d, 30d, 90d, 365d, all), episode (id, GUID or slug; comma-separated), platform,
  * country, device, source (all | podcast | youtube). See queries.ts for the response shapes.
  */
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../types';
-import { requireRole, roleAtLeast } from '../lib/auth';
+import { requireRole, requireSession, roleAtLeast } from '../lib/auth';
 import { badRequest, notFound } from '../lib/http';
+import { first } from '../lib/db';
+import { logEvent } from '../lib/events';
+import { HTTPException } from 'hono/http-exception';
 import {
   anomalies,
   boundsQuery,
@@ -26,20 +32,18 @@ import {
   launchCompare,
   launchTableQuery,
   loadLabels,
-  maskForensics,
   overview,
   pipeline,
   quickStatsQuery,
   recentDownloads,
   resolveEpisode,
-  resolveListener,
   runQueries,
   totalsQuery,
   type Labels,
-  type RawEvent,
   type StatsFilters,
 } from './queries';
-import { ipHash, maskIp } from './privacy';
+import { IP_RETENTION_HOURS, ipCutoff, listenerLabel, parseListener } from './privacy';
+import { listenerBacklog } from './scrub';
 import { loadClassifier } from './agent-lists';
 import { detectionApi } from './detection-api';
 
@@ -54,17 +58,8 @@ async function sliceFilters(c: C, labels: Labels, opts: { defaultDays?: number; 
   return filtersFromParams(labels, params, { ...opts, firstDate });
 }
 
-/** Add a masked `listener` to each event; keep the raw IP only for admins. */
-async function shapeEvents<T extends Pick<RawEvent, 'ip'>>(c: C, events: T[]): Promise<(T & { listener: string })[]> {
-  const admin = isAdmin(c);
-  const cache = new Map<string, Promise<string>>();
-  const mask = (ip: string) => {
-    let m = cache.get(ip);
-    if (!m) cache.set(ip, (m = maskIp(ip, c.env.SECRET_KEY)));
-    return m;
-  };
-  return Promise.all(events.map(async (e) => ({ ...e, ip: admin ? e.ip : '', listener: e.ip ? await mask(e.ip) : '' })));
-}
+/** Admins signed in to the console may reveal a held IP (API tokens use the MCP log tools instead). */
+const canRevealIp = (c: C) => isAdmin(c) && c.var.authMethod === 'session';
 
 const json = <T>(c: C, data: T) => {
   c.header('Cache-Control', 'private, no-store');
@@ -93,7 +88,7 @@ export const statsApi = new Hono<AppEnv>()
     const labels = await loadLabels(c.env.DB);
     const f = await sliceFilters(c, labels);
     const data = await explore(c.env.DB, labels, f, c.req.query('granularity'));
-    return json(c, { ...data, events: data.events ? await shapeEvents(c, data.events) : null });
+    return json(c, { ...data, can_reveal_ip: canRevealIp(c) });
   })
 
   /** Why a day differed from the 14 days before it, per dimension. */
@@ -213,14 +208,13 @@ export const statsApi = new Hono<AppEnv>()
     const ref = c.req.query('episode');
     const episodeId = ref ? resolveEpisode(labels, ref) : undefined;
     if (ref && !episodeId) notFound('Episode not found');
-    return json(c, await recentDownloads(c.env.DB, labels, { secret: c.env.SECRET_KEY, episodeId: episodeId ?? undefined, limit: Number(c.req.query('limit')) || 100, showBots: c.req.query('show_bots') === 'true' }));
+    return json(c, await recentDownloads(c.env.DB, labels, { episodeId: episodeId ?? undefined, limit: Number(c.req.query('limit')) || 100, showBots: c.req.query('show_bots') === 'true' }));
   })
 
   /** How requests were counted over the last 7 days (listen, duplicate, bot, metadata, filtered). */
   .get('/pipeline', async (c) => {
     const labels = await loadLabels(c.env.DB);
-    const data = await pipeline(c.env.DB, labels, Math.max(1, Math.min(30, Number(c.req.query('days')) || 7)));
-    return json(c, { ...data, recent: await shapeEvents(c, data.recent) });
+    return json(c, await pipeline(c.env.DB, labels, Math.max(1, Math.min(30, Number(c.req.query('days')) || 7))));
   })
 
   /** Size and date range of the downloads table. */
@@ -229,19 +223,19 @@ export const statsApi = new Hono<AppEnv>()
   /**
    * Raw download log, newest first, every category. Filters: start, end, category
    * (listen|duplicate|bot|metadata|filtered|not_bot), q, episode, platform, country,
-   * listener (masked token, or a raw IP for admins), source, before (cursor), limit.
+   * listener (listener ID, "L-3f9a2c1e04b7"), source, before (cursor), limit. The search never
+   * matches IP addresses.
    */
   .get('/downloads', async (c) => {
     const db = c.env.DB;
     const labels = await loadLabels(db);
     const p = new URL(c.req.url).searchParams;
-    let ip: string | undefined;
-    const listener = p.get('listener')?.trim();
-    if (listener) {
-      if (listener.includes('#')) ip = (await resolveListener(db, listener, (x) => ipHash(x, c.env.SECRET_KEY))) ?? 'unresolved-listener';
-      else if (isAdmin(c)) ip = listener;
-      else badRequest('Use the masked listener ID');
-    }
+    let listener: string | undefined;
+    const rawListener = p.get('listener')?.trim();
+    if (rawListener) listener = parseListener(rawListener) ?? badRequest('Use a listener ID such as L-3f9a2c1e04b7');
+    // A listener ID typed into the search box means "this listener".
+    let search = p.get('q')?.trim() || undefined;
+    if (!listener && search && parseListener(search)) [listener, search] = [parseListener(search)!, undefined];
     const ref = p.get('episode');
     const episodeId = ref ? resolveEpisode(labels, ref) ?? -1 : undefined;
     const source = p.get('source');
@@ -249,17 +243,49 @@ export const statsApi = new Hono<AppEnv>()
       start: p.get('start') ?? undefined,
       end: p.get('end') ?? undefined,
       category: p.get('category') ?? undefined,
-      search: p.get('q') ?? undefined,
-      searchIp: isAdmin(c),
+      search,
       episodeId,
       platform: p.get('platform') ?? undefined,
       country: p.get('country') ?? undefined,
-      ip,
+      listener,
       source: source === 'media' || source === 'youtube' ? source : 'all',
       before: p.get('before') ?? undefined,
       limit: Number(p.get('limit')) || 100,
     });
-    return json(c, { ...data, entries: await shapeEvents(c, data.entries), raw_ips: isAdmin(c) });
+    // Rows still waiting for a listener ID (only after an import or right after migration 0007).
+    const backlog = isAdmin(c) ? await listenerBacklog(db, 1_000_000) : 0;
+    return json(c, { ...data, can_reveal_ip: canRevealIp(c), ip_retention_hours: IP_RETENTION_HOURS, listener_backlog: backlog });
+  })
+
+  /**
+   * Reveal the IP address of one download, for an admin looking into misuse. Only while it is
+   * still held (IP_RETENTION_HOURS after the request); 410 once it has been deleted. Every reveal
+   * is written to the activity log with the admin, the listener ID and the episode (not the IP).
+   */
+  .post('/downloads/:id/ip', requireRole('admin'), requireSession('Show IP addresses'), async (c) => {
+    const db = c.env.DB;
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id < 1) notFound('Download not found');
+    const row = await first<{ id: number; ts: string; ip: string; listener: string; source: string; episode_id: number | null; episode_slug: string | null; title: string | null }>(
+      db,
+      `SELECT d.id, d.ts, d.ip, d.listener, d.source, d.episode_id, d.episode_slug, e.title
+         FROM downloads d LEFT JOIN episodes e ON e.id = d.episode_id WHERE d.id = ?`,
+      id,
+    );
+    if (!row) notFound('Download not found');
+    if (row.source !== 'media') badRequest('YouTube views have no IP address');
+    if (!row.ip || row.ts < ipCutoff()) {
+      throw new HTTPException(410, { message: `This IP address was deleted ${IP_RETENTION_HOURS} hours after the request. The listener ID stays.` });
+    }
+    const user = c.var.user!;
+    const listener = listenerLabel(row.listener);
+    const episode = row.title ?? row.episode_slug ?? null;
+    await logEvent(db, 'privacy', `${user.username} revealed the IP address of listener ${listener || '(none)'}${episode ? ` (${episode})` : ''}`, {
+      level: 'warn',
+      data: { download_id: row.id, listener, episode_id: row.episode_id, episode, requested_at: row.ts },
+      userId: user.id,
+    });
+    return json(c, { ip: row.ip, listener, requested_at: row.ts, expires_at: new Date(Date.parse(row.ts) + IP_RETENTION_HOURS * 3600_000).toISOString() });
   })
 
   /** Links to the show's public OP3 and PodStats pages when OP3 prefixing is on (looked up once a day). */
@@ -283,11 +309,10 @@ export const statsApi = new Hono<AppEnv>()
     return json(c, { op3_url: data.statsPageUrl ?? null, podstats_url: data.showUuid ? `https://podstats.net/view_stats/${data.showUuid}` : null });
   })
 
-  /** Bot and scraper evidence (JSON, or format=markdown for the evidence brief). */
+  /** Bot and scraper evidence (JSON, or format=markdown for the evidence brief). Listener IDs only, no IPs. */
   .get('/forensics', async (c) => {
     const labels = await loadLabels(c.env.DB);
-    let data = await forensics(c.env.DB, labels);
-    if (!isAdmin(c) || c.req.query('mask') === '1') data = await maskForensics(data, (ip) => maskIp(ip, c.env.SECRET_KEY));
+    const data = await forensics(c.env.DB, labels);
     if (c.req.query('format') === 'markdown') {
       c.header('Cache-Control', 'private, no-store');
       return c.text(forensicsMarkdown(data, labels.title), 200, { 'Content-Type': 'text/markdown; charset=utf-8' });

@@ -11,7 +11,7 @@ import {
   platformLabel,
   skipReason,
 } from '../src/worker/stats/classify';
-import { ipPrefix, isPublicIp, maskIp } from '../src/worker/stats/privacy';
+import { isPublicIp, maskIp, networkOf } from '../src/worker/stats/privacy';
 
 interface Expected {
   ua: string;
@@ -78,13 +78,21 @@ describe('IP helpers', () => {
     expect(excludedIpMatcher(null)('5.6.7.8')).toBe(false);
   });
 
-  it('masks public IPs only', async () => {
+  it('masks public IPs only, without any part of the address', async () => {
     expect(isPublicIp('192.168.1.1')).toBe(false);
-    expect(ipPrefix('86.25.116.200')).toBe('86.25.116.x');
-    expect(ipPrefix('2a02:c7c:1234:5::1')).toBe('2a02:c7c:1234::x');
     const masked = await maskIp('86.25.116.200', 'secret');
-    expect(masked).toMatch(/^86\.25\.116\.x#[0-9a-f]{8}$/);
+    expect(masked).toMatch(/^IP-[0-9a-f]{8}$/);
+    expect(masked).not.toContain('86');
     expect(await maskIp('86.25.116.200', 'secret')).toBe(masked);
+    expect(await maskIp('86.25.116.201', 'secret')).not.toBe(masked);
     expect(await maskIp('youtube', 'secret')).toBe('youtube');
+  });
+
+  it('keeps a coarse network for each address', () => {
+    expect(networkOf('86.25.116.200')).toBe('86.25');
+    expect(networkOf('2a02:c7c:1234:5::1')).toBe('2a02:c7c:1234');
+    expect(networkOf('2001:db8::5')).toBe('2001:db8:0');
+    expect(networkOf('youtube')).toBe('');
+    expect(networkOf('')).toBe('');
   });
 });

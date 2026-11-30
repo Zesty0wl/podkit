@@ -181,7 +181,7 @@ export default function DownloadLog() {
           >
             <div className="flex gap-2">
               <div className="min-w-0 flex-1">
-                <Input aria-label="Search" placeholder="Search user agents, files, referrers, networks, cities or IPs" value={search} onChange={(e) => setSearch(e.target.value)} className="w-full" />
+                <Input aria-label="Search" placeholder="Search user agents, files, referrers, networks, cities or listener IDs" value={search} onChange={(e) => setSearch(e.target.value)} className="w-full" />
               </div>
               <Button type="submit">Search</Button>
             </div>
@@ -254,12 +254,13 @@ export default function DownloadLog() {
             pad={false}
             title={`${n(entries.length)}${next ? '+' : ''} request${entries.length === 1 ? '' : 's'}`}
             sub={
-              data.raw_ips
-                ? 'You are an admin, so full IP addresses are shown. Click one to see only that listener.'
-                : 'Listener IDs are masked; the same listener keeps the same ID. Click one to see only that listener.'
+              (data.can_reveal_ip
+                ? `Each listener has an ID made from their IP address and app, and keeps it. Click one to see only that listener. IP addresses are deleted after ${data.ip_retention_hours} hours; until then you can show one in a request's details, and each time you do it is recorded in the activity log.`
+                : 'Each listener has an ID made from their IP address and app, and keeps it. IP addresses are never shown. Click an ID to see only that listener.') +
+              (data.listener_backlog ? ` Adding listener IDs to ${n(data.listener_backlog)} older requests; listener counts for older days are low until that finishes.` : '')
             }
           >
-            <EventsTable events={entries} timezone={tz} showCategory showDate onListener={(l) => set({ listener: l })} />
+            <EventsTable events={entries} timezone={tz} showCategory showDate canRevealIp={data.can_reveal_ip} onListener={(l) => set({ listener: l })} />
             {next && (
               <div className="border-t border-kumo-line px-5 py-4 sm:px-6">
                 <Button variant="secondary" onClick={() => void loadMore()} loading={more}>

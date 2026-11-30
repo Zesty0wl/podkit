@@ -7,6 +7,7 @@ import { issueToken, setMcpEnabled } from '../src/worker/mcp/tokens';
 import { ToolContext } from '../src/worker/mcp/context';
 import { handleMcpPost } from '../src/worker/mcp/server';
 import type { SessionUser } from '../src/worker/types';
+import { scrubAll } from '../src/worker/stats/scrub';
 
 const URL_MCP = 'https://podkit.test/mcp';
 const MODERN = '2026-07-28';
@@ -93,6 +94,8 @@ beforeAll(async () => {
       platform === 'web' ? 'https://www.blog.example/post' : '',
     );
   }
+  // Listener IDs for the rows (the privacy scrub's job); their IPs are older than a day, so they go.
+  await scrubAll(env.DB, env.SECRET_KEY);
 });
 
 describe('MCP transport', () => {
@@ -249,7 +252,7 @@ describe('MCP tools', () => {
     const s = r.result!.structuredContent;
     expect(s.period.downloads).toBe(9); // 4 media + 5 YouTube views
     expect(s.period.youtube_views).toBe(5);
-    expect(s.period.unique_ips).toBe(4);
+    expect(s.period.listeners).toBe(4);
     expect(s.previous_period.start_date).toBe('2026-10-22');
     expect(s.previous_period.downloads).toBe(1);
     expect(s.change_percent).toBe(800);
@@ -305,16 +308,53 @@ describe('MCP tools', () => {
     }
   });
 
-  it('masks listener IPs in the download log for admins', async () => {
+  it('shows listener IDs, not IPs, in the download log', async () => {
     const log = (await legacyCall(tokens.adminRo, 'get_download_log', { lines: 5 })).result!.structuredContent;
-    expect(log.ips_masked).toBe(true);
-    expect(log.entries[0].ip).toMatch(/^86\.1\.1\.x#[0-9a-f]{8}$/);
-    const hash = log.entries[0].ip.split('#')[1];
-    const follow = (await legacyCall(tokens.adminRo, 'get_download_log', { listener: hash })).result!.structuredContent;
-    expect(follow.entries.length).toBeGreaterThan(0);
-    expect(new Set(follow.entries.map((e: any) => e.ip)).size).toBe(1);
+    expect(log.ips_included).toBe(0);
+    expect(log.entries[0].listener).toMatch(/^L-[0-9a-f]{12}$/);
+    expect(log.entries[0]).not.toHaveProperty('ip');
+    expect(JSON.stringify(log)).not.toContain('86.1.1');
+    const id = log.entries[0].listener;
+    for (const args of [{ listener: id }, { listener: id.slice(2) }, { search: id }]) {
+      const follow = (await legacyCall(tokens.adminRo, 'get_download_log', args)).result!.structuredContent;
+      expect(follow.entries.length).toBeGreaterThan(0);
+      expect(new Set(follow.entries.map((e: any) => e.listener))).toEqual(new Set([id]));
+    }
+    expect((await legacyCall(tokens.adminRo, 'get_download_log', { listener: '86.1.1.1' })).result!.isError).toBe(true);
+    // The search never matches addresses.
+    expect((await legacyCall(tokens.adminRo, 'get_download_log', { search: '86.1.1' })).result!.structuredContent.returned).toBe(0);
+    // Nothing a reporter's analytics tools return carries an address either.
+    for (const name of ['stats_overview', 'top_episodes', 'platform_breakdown', 'referrer_breakdown', 'downloads_timeseries']) {
+      const r = await legacyCall(tokens.report, name, { start_date: '2026-11-01', end_date: '2026-11-10' });
+      expect(JSON.stringify(r), name).not.toMatch(/86\.1\.1|\d+\.\d+\.\d+\.\d+/);
+    }
     const dupes = (await legacyCall(tokens.admin, 'get_processor_log', { category: 'duplicate' })).result!.structuredContent;
     expect(dupes.returned).toBe(1);
+  });
+
+  it('includes IPs from the last 24 hours only when asked, and records each read', async () => {
+    const ts = new Date(Date.now() - 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    await run(
+      env.DB,
+      `INSERT INTO downloads (ts, date, hour, episode_id, filename, ip, user_agent, platform, source, is_unique) VALUES (?, ?, 9, 1, 'ep1.mp3', '86.1.1.9', 'Recent/1', 'other', 'media', 1)`,
+      ts,
+      ts.slice(0, 10),
+    );
+    await scrubAll(env.DB, env.SECRET_KEY);
+    try {
+      const plain = (await legacyCall(tokens.adminRo, 'get_download_log', { lines: 50 })).result!.structuredContent;
+      expect(JSON.stringify(plain)).not.toContain('86.1.1.9');
+      const full = (await legacyCall(tokens.adminRo, 'get_download_log', { lines: 50, include_full_ips: true })).result!.structuredContent;
+      expect(full.ips_included).toBe(1);
+      expect(full.entries.filter((e: any) => e.ip).map((e: any) => e.ip)).toEqual(['86.1.1.9']);
+      expect(full.entries.filter((e: any) => e.ip === null).length).toBe(full.entries.length - 1);
+      const ev = await first<{ message: string; data: string; user_id: number }>(env.DB, `SELECT message, data, user_id FROM events WHERE source = 'privacy' ORDER BY id DESC LIMIT 1`);
+      expect(ev!.message).toContain('admin read 1 IP address');
+      expect(ev!.user_id).toBe(users.admin.id);
+      expect(ev!.data).not.toContain('86.1.1');
+    } finally {
+      await run(env.DB, `DELETE FROM downloads WHERE user_agent = 'Recent/1'`);
+    }
   });
 });
 

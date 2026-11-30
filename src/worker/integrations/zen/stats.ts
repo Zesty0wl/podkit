@@ -4,16 +4,14 @@
  */
 import { all, first } from '../../lib/db';
 import { zonedParts } from '../../lib/time';
-import { toHex } from '../../lib/crypto';
+import { listenerLabel } from '../../stats/privacy';
 
 export const DL = 'is_unique = 1';
 export const MEDIA = "source = 'media'";
 
-/** /16 network for IPv4 ("64.110"), first three hextets for IPv6, in SQL. */
-const V4_NET = `substr(ip, 1, instr(ip, '.') + instr(substr(ip, instr(ip, '.') + 1), '.') - 1)`;
-const V6_R1 = `substr(ip, instr(ip, ':') + 1)`;
-const V6_NET = `substr(ip, 1, instr(ip, ':') + instr(${V6_R1}, ':') + instr(substr(${V6_R1}, instr(${V6_R1}, ':') + 1), ':') - 1)`;
-export const NET_SQL = `(CASE WHEN instr(ip, ':') > 0 THEN ${V6_NET} ELSE ${V4_NET} END)`;
+// Briefs never read the `ip` column: listeners are listener IDs (a keyed hash of IP + user agent,
+// shown as "L-3f9a2c1e04b7") and networks the stored /16 or /48 prefix (stats/privacy.ts), so no
+// IP address, or part of one, ever reaches an AI provider.
 
 export function addDays(date: string, n: number): string {
   const [y, m, d] = date.split('-').map(Number);
@@ -79,38 +77,14 @@ export function netLabel(net: string | null | undefined): string {
   return net.includes(':') ? `${net}::/48` : `${net}.x.x`;
 }
 
-const hmacKeys = new Map<string, Promise<CryptoKey>>();
-function hmacKey(secret: string): Promise<CryptoKey> {
-  let k = hmacKeys.get(secret);
-  if (!k) {
-    k = crypto.subtle.importKey('raw', new TextEncoder().encode(`ip-mask:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    hmacKeys.set(secret, k);
-  }
-  return k;
-}
-
-/**
- * Mask a listener IP before it is sent to an AI provider: keeps the network (enough to group and
- * discuss) plus a keyed hash (stable, not reversible). "64.110.207.x#3f9a2c1e".
- */
-export async function maskIp(secret: string, ip: string): Promise<string> {
-  if (!ip) return '(none)';
-  const sig = await crypto.subtle.sign('HMAC', await hmacKey(secret), new TextEncoder().encode(ip));
-  const tag = toHex(sig).slice(0, 8);
-  if (ip.includes(':')) return `${ip.split(':').slice(0, 3).join(':')}::x#${tag}`;
-  const p = ip.split('.');
-  return `${p.slice(0, 3).join('.')}.x#${tag}`;
-}
-
-export function netOf(ip: string): string {
-  if (!ip) return '';
-  if (ip.includes(':')) return ip.split(':').slice(0, 3).join(':');
-  return ip.split('.').slice(0, 2).join('.');
+/** A stored listener ID as shown to the model ("L-3f9a2c1e04b7"). */
+export function listenerId(stored: string | null | undefined): string {
+  return listenerLabel(stored) || '(none)';
 }
 
 export interface Totals {
   downloads: number;
-  ips: number;
+  listeners: number;
   youtube: number;
 }
 
@@ -118,13 +92,13 @@ export async function totals(db: D1Database, start: string, end: string): Promis
   const r = await first<Totals>(
     db,
     `SELECT COALESCE(SUM(views), 0) AS downloads,
-            COUNT(DISTINCT CASE WHEN ${MEDIA} THEN ip END) AS ips,
+            COUNT(DISTINCT CASE WHEN ${MEDIA} THEN listener END) AS listeners,
             COALESCE(SUM(CASE WHEN source = 'youtube' THEN views END), 0) AS youtube
        FROM downloads WHERE ${DL} AND date BETWEEN ? AND ?`,
     start,
     end,
   );
-  return r ?? { downloads: 0, ips: 0, youtube: 0 };
+  return r ?? { downloads: 0, listeners: 0, youtube: 0 };
 }
 
 /** First and last stats dates (show-local), or null when there is no data. */
