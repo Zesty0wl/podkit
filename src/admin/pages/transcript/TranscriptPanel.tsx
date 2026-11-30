@@ -181,6 +181,34 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
     if (prev?.length) setNames(prev);
   }, [data]);
 
+  /** A new transcript waiting for its speakers to be checked (shown open with a prompt). */
+  const [review, setReview] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const reviewKey = `podkit:transcript-reviewed:${episodeId}`;
+
+  // A transcript from a job that finished while away (or here) opens once for checking.
+  useEffect(() => {
+    if (!data?.has_transcript || !data.job_id || data.last?.status !== 'completed') return;
+    let seen: string | null = null;
+    try {
+      seen = localStorage.getItem(reviewKey);
+    } catch {
+      /* storage unavailable */
+    }
+    if (seen === data.job_id) return;
+    setReview(true);
+    setViewing(true);
+  }, [data, reviewKey]);
+
+  const finishReview = () => {
+    setReview(false);
+    try {
+      if (data?.job_id) localStorage.setItem(reviewKey, data.job_id);
+    } catch {
+      /* storage unavailable */
+    }
+  };
+
   const handled = useRef<string | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -189,7 +217,13 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
       handled.current = job.id;
       void reload();
       setVersion((v) => v + 1);
-      if (job.status === 'done') onChangeRef.current?.();
+      if (job.status === 'done') {
+        onChangeRef.current?.();
+        // Just finished here: open it and bring it into view for checking.
+        setReview(true);
+        setViewing(true);
+        requestAnimationFrame(() => rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      }
     }
   }, [job, reload]);
 
@@ -217,6 +251,8 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
   const cancel = () => act('cancel', () => api.post(`/api/transcripts/${episodeId}/cancel`), 'Transcription cancelled');
   const saveNames = () => act('names', () => api.put(`/api/transcripts/${episodeId}/speakers`, { mapping }), 'Speaker names saved');
   const doSwap = () => act('swap', async () => setMsg({ ok: true, text: (await api.post<{ message: string }>(`/api/transcripts/${episodeId}/swap`, swap)).message }));
+  const quickSwap = (a: string, b: string) =>
+    act('swap', async () => setMsg({ ok: true, text: (await api.post<{ message: string }>(`/api/transcripts/${episodeId}/swap`, { from: a, to: b })).message }));
   const remove = async () => {
     const ok = await confirm({ title: 'Delete this transcript?', description: 'Podcast apps will stop showing it.', confirmLabel: 'Delete', destructive: true });
     if (!ok) return;
@@ -243,7 +279,7 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
     : '';
 
   return (
-    <div className="flex flex-col gap-5">
+    <div ref={rootRef} className="flex scroll-mt-24 flex-col gap-5">
       {confirmEl}
       {loading && !data && <Loader />}
       {error && <Banner variant="error" title="Couldn't load the transcript status" description={error.message} />}
@@ -273,6 +309,30 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
           description={job?.error || data.job?.error || data.last?.error || 'No details were recorded.'}
         />
       )}
+
+      {data?.has_transcript && review && !retranscribe && (
+        <div role="status" className="flex flex-col gap-3 rounded-lg bg-kumo-recessed p-4 ring ring-kumo-line">
+          <div>
+            <p className="text-base font-medium text-kumo-strong">New transcript: check who’s who</p>
+            <p className="text-sm text-kumo-subtle">
+              AssemblyAI tells voices apart but can’t know names, so it guesses them from the order you gave. Read the first few turns below. If the names are
+              the wrong way round, swap them.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {letters.length === 2 && (
+              <Button variant="secondary" loading={busy === 'swap'} onClick={() => void quickSwap(letters[0], letters[1])}>
+                Swap {data.speakers.mapping?.[letters[0]] || letters[0]} and {data.speakers.mapping?.[letters[1]] || letters[1]}
+              </Button>
+            )}
+            <Button variant="primary" onClick={finishReview}>
+              Names look right
+            </Button>
+          </div>
+          {letters.length > 2 && <p className="text-sm text-kumo-subtle">With more than two speakers, use Speaker names and Swap below.</p>}
+        </div>
+      )}
+      {data?.has_transcript && review && !retranscribe && viewing && <TranscriptViewer episodeId={episodeId} version={version} />}
 
       {data?.has_transcript && (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -394,7 +454,7 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
         </div>
       )}
 
-      {data?.has_transcript && viewing && <TranscriptViewer episodeId={episodeId} version={version} />}
+      {data?.has_transcript && viewing && !(review && !retranscribe) && <TranscriptViewer episodeId={episodeId} version={version} />}
 
       <input
         ref={fileRef}

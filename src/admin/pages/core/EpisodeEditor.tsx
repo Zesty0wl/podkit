@@ -450,7 +450,8 @@ function EditEpisode({ id }: { id: number }) {
                     readOnly={readOnly}
                     audioPending={!!data.audio_job}
                     unsaved={dirty && !readOnly}
-                    onApply={(p) => void save(p)}
+                    pageUrl={pageUrl}
+                    onApply={(p) => save(p)}
                   />
                 </div>
               </SettingsGroup>
