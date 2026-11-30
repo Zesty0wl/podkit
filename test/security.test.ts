@@ -264,7 +264,7 @@ describe('security regressions (API)', () => {
     const big = await admin('/api/backup/restore', { method: 'POST', json: { key: 'backups/huge-line.ndjson', confirm: 'RESTORE' } });
     expect(big.status).toBe(400);
     expect((await big.json<{ error: string }>()).error).toMatch(/longer than 8 MB/);
-  });
+  }, 30_000); // Builds and parses an 8 MB line: slow on CI runners.
 
   it('shows sign-in events to admins only (finding 16)', async () => {
     await client('192.0.2.50')('/api/auth/login', { method: 'POST', json: { email: 'nobody@x.test', password: 'wrong password' } });
