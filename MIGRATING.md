@@ -194,6 +194,11 @@ The importer works through these steps:
 5. **Finish.** Links download rows to episodes, lists any media the episodes refer to that R2 lacks,
    and lists scheduled episodes.
 
+Imported download rows arrive with their IP addresses and no listener ID. Within five minutes of the
+import, the Worker's scheduled privacy scrub gives them listener IDs (a larger import starts the
+`privacy_backfill` job) and deletes every address older than 24 hours, as for any other download
+(see "Listener privacy" in the README).
+
 What the data import does on the way:
 
 - **Secrets** are encrypted again with this Worker's `SECRET_KEY` and stored as `{"$enc": …}`, never

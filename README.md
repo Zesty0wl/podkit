@@ -14,6 +14,8 @@ Cloudflare's network.
     OPAWG podcast lists plus PodKit's own additions, both updated daily from GitHub. The *Apps and
     bots* page shows when they were last checked and can re-apply new lists to past downloads.
   - Platforms and devices, countries and cities.
+  - Listeners counted by a pseudonymous listener ID; listener IP addresses are deleted after 24 hours
+    (see [Listener privacy](#listener-privacy)).
   - Launch curves, an episode heat table and a stats explorer.
   - Optional YouTube views counted alongside the audio downloads.
 - **A themeable public website** with a show page, episode pages with searchable transcripts, an
@@ -94,6 +96,35 @@ npm run deploy
 
 Run the migration before deploying: new code may expect new tables. Then reload any admin console
 tabs that were open, because they keep running the version they loaded until they're reloaded.
+
+`npm run db:migrate` runs `wrangler d1 migrations apply DB --remote` against the database in your
+`PODKIT_CONFIG` file, applying each file in `migrations/` that the database hasn't seen yet, in order.
+[CHANGELOG.md](CHANGELOG.md) says which releases add a migration and whether anything runs afterwards
+(for example the listener-privacy backfill after migration 0007).
+
+## Listener privacy
+
+PodKit keeps as little about listeners as the stats need.
+
+- **Listener IDs.** Each download is stored with a listener ID such as `L-3f9a2c1e04b7`: a keyed
+  hash (HMAC-SHA256 with your `SECRET_KEY`) of the IP address and the app's user agent. The same
+  device and app keep the same ID, so downloads are de-duplicated by it and *Listeners* counts
+  distinct IDs, but nobody can turn an ID back into an address without the key.
+- **IP addresses are deleted after 24 hours.** The raw address is kept for a day so an admin can look
+  into misuse, then a scheduled task blanks it. Each download also keeps a coarse network (the first
+  two parts of an IPv4 address, the first three of IPv6) for the *Networks* view, plus the country,
+  region, city and network owner that Cloudflare reports.
+- **Nobody sees addresses by default, admins included.** The download log, explorer, bot and scraper
+  check, MCP tools and AI reports show listener IDs. An admin signed in to the console can open a
+  request from the last 24 hours in the download log and choose *Show IP address*; each time, the
+  activity log records who did it, for which listener and episode (not the address). For MCP, an
+  admin token's `get_download_log` with `include_full_ips` adds addresses from the last 24 hours and is
+  recorded the same way.
+- **Backups never include IP addresses**, and imported or restored rows get listener IDs (and lose
+  any address older than a day) within minutes.
+
+Changing `SECRET_KEY` gives every listener a new ID from then on, so listener counts that span the
+change count returning listeners twice. Keep the key for the life of the show.
 
 ## App and bot detection
 

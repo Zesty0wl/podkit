@@ -68,6 +68,30 @@ The feed generator is a faithful port of Docker PodKit's `podcast_feed` package.
 enclosure URLs and element order must not change for a migrated show, or podcast apps will
 re-download or duplicate episodes. `test/feed.test.ts` compares output with a real feed.
 
+## Listener privacy
+
+`stats/privacy.ts` and `stats/scrub.ts`, from migration 0007.
+
+- **Listener ID** (`downloads.listener`): `HMAC-SHA256(key = "podkit:" + SECRET_KEY,
+  "listener:" + ip + "\n" + user_agent)`, first 12 hex characters, shown as `L-…`. Set by
+  `recordDownload` at ingest. YouTube rows use the value `youtube` and have no IP. De-duplication
+  (`INSERT_SQL` in `counting.ts`) and re-classification count once per episode, listener and day, and
+  every "Listeners" figure is `COUNT(DISTINCT listener)`. Indexed as `(listener, episode_id, date)`.
+- **Network** (`downloads.network`): IPv4 /16 (`86.25`) or the first three IPv6 hextets, stored at
+  ingest for the Networks view and the bot and scraper check, so no query reads `ip`.
+- **Raw IP** (`downloads.ip`): kept for 24 hours (`IP_RETENTION_HOURS`) for excluded-IP and
+  blocked-network checks at ingest and the audited reveal, then blanked. The partial index
+  `idx_downloads_ip_held` covers only rows that still hold one.
+- **Scrub**: the 5-minute cron (`privacy-scrub`) fills listener and network for rows that lack them
+  (imports, restores, rows from before 0007), up to 1,000 per run, and blanks IPs older than 24 hours
+  (only on rows that already have a listener ID, 5,000 per run). A bigger backlog starts the
+  `privacy_backfill` job instead: 2,500 rows per durable step, selected by state, so a repeated or
+  resumed step is harmless.
+- **Reveal**: `POST /api/stats/downloads/:id/ip` (admin, console session only) returns a held IP and
+  writes a `privacy` activity-log entry with the admin, listener ID and episode; 410 after 24 hours.
+  MCP's `get_download_log` with `include_full_ips` (admin tokens) does the same for rows under 24 hours
+  old. Nothing else returns an address, and backups write `ip` as an empty string.
+
 ## App and bot detection
 
 Each download's user agent is classified when it is recorded (`stats/classify.ts`): which app or
