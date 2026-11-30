@@ -2,6 +2,7 @@
  * /api/transcripts: AssemblyAI transcription and transcript editing for episodes.
  *
  *   POST   /webhook/:jobId?sig=…        AssemblyAI callback (no session; HMAC-verified)
+ *   GET    /audio/:jobId?exp=…&sig=…     the episode audio for AssemblyAI to fetch (no session; HMAC-verified, expiring)
  *   GET    /glossary                     editor     PUT /glossary (admin)
  *   POST   /glossary/apply               admin: re-apply corrections to all transcripts (job)
  *   GET    /:episodeId                   status, speakers, current job
@@ -25,10 +26,50 @@ import { getEpisode, mediaUrl, type Episode } from '../../lib/podcast';
 import { cancelJob, getJob, sendJobEvent, startJob } from '../../jobs/queue';
 import { getAssemblyAiKey } from './client';
 import { getGlossary, GLOSSARY_KEY, normaliseGlossary } from './glossary';
-import { loadVtt, saveVtt, speakerInfoFromVtt, verifyWebhookSignature, VTT_CONTENT_TYPE, type SpeakerInfo } from './service';
+import { loadVtt, saveVtt, speakerInfoFromVtt, verifyAudioSignature, verifyWebhookSignature, VTT_CONTENT_TYPE, type SpeakerInfo } from './service';
+import { parseRange, resolveRange } from '../../media/range';
 import { isVtt, parseVtt, renameSpeakers, swapSpeakers } from './vtt';
 
 const MAX_VTT_BYTES = 5 * 1024 * 1024;
+
+/**
+ * The episode audio for one transcription job, for AssemblyAI to fetch. Mount it ahead of the
+ * /api/* session + CSRF middleware (see index.ts). Served straight from R2 with Range support and
+ * never logged as a download.
+ */
+export const transcriptAudioRoutes = new Hono<AppEnv>().on(['GET', 'HEAD'], '/:jobId', async (c) => {
+  const jobId = c.req.param('jobId');
+  if (!(await verifyAudioSignature(c.env.SECRET_KEY, jobId, c.req.query('exp'), c.req.query('sig')))) {
+    return c.json({ error: 'Invalid or expired link' }, 403);
+  }
+  const job = await getJob(c.env.DB, jobId);
+  if (!job || job.type !== 'transcribe' || !job.episode_id) return c.json({ error: 'Unknown job' }, 404);
+  const ep = await getEpisode(c.env.DB, job.episode_id);
+  if (!ep?.audio_key) return c.json({ error: 'No audio' }, 404);
+
+  const head = await c.env.MEDIA.head(ep.audio_key);
+  if (!head) return c.json({ error: 'No audio' }, 404);
+  const size = head.size;
+  const type = head.httpMetadata?.contentType || ep.audio_mime_type || 'audio/mpeg';
+  const base = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'private, no-store', etag: head.httpEtag };
+
+  const range = resolveRange(parseRange(c.req.header('range')), size);
+  if (range === 'unsatisfiable') return new Response(null, { status: 416, headers: { ...base, 'content-range': `bytes */${size}` } });
+  if (c.req.method === 'HEAD') {
+    return new Response(null, { status: 200, headers: { ...base, 'content-length': String(size) } });
+  }
+  if (range) {
+    const obj = await c.env.MEDIA.get(ep.audio_key, { range: { offset: range.start, length: range.end - range.start + 1 } });
+    if (!obj) return c.json({ error: 'No audio' }, 404);
+    return new Response(obj.body, {
+      status: 206,
+      headers: { ...base, 'content-length': String(range.end - range.start + 1), 'content-range': `bytes ${range.start}-${range.end}/${size}` },
+    });
+  }
+  const obj = await c.env.MEDIA.get(ep.audio_key);
+  if (!obj) return c.json({ error: 'No audio' }, 404);
+  return new Response(obj.body, { status: 200, headers: { ...base, 'content-length': String(size) } });
+});
 
 /** AssemblyAI webhook. Mount it ahead of the /api/* session + CSRF middleware (see index.ts). */
 export const transcriptWebhookRoutes = new Hono<AppEnv>().post('/:jobId', async (c) => {

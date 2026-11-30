@@ -4,7 +4,7 @@ import { exports } from 'cloudflare:workers';
 import { buildTranscriptionPayload } from '../src/worker/integrations/assemblyai/client';
 import { boostTerms, correctVtt, keyterms, LEGACY_RIFFOLOGY_GLOSSARY, normaliseGlossary } from '../src/worker/integrations/assemblyai/glossary';
 import { formatTimestamp, parseVtt, renameSpeakers, stripFillers, swapSpeakers, transcriptToVtt } from '../src/worker/integrations/assemblyai/vtt';
-import { transcriptKeyFor, webhookSignature, webhookUrl } from '../src/worker/integrations/assemblyai/service';
+import { audioUrl, transcriptKeyFor, verifyAudioSignature, webhookSignature, webhookUrl } from '../src/worker/integrations/assemblyai/service';
 import { transcribeJob } from '../src/worker/integrations/assemblyai/jobs';
 import { transcriptWebhookRoutes } from '../src/worker/integrations/assemblyai/api';
 import { expectedDoneAt, transcriptCron } from '../src/worker/integrations/assemblyai/cron';
@@ -143,7 +143,7 @@ describe('glossary and AssemblyAI request', () => {
 });
 
 describe('transcription job', () => {
-  it('uploads, submits with a webhook, waits and saves the VTT next to the audio', async () => {
+  it('gives AssemblyAI a signed audio link, submits with a webhook, waits and saves the VTT next to the audio', async () => {
     await setSetting(env.DB, 'ai_settings', { assemblyai_api_key: await sealSecret(env, 'aai-key') });
     await setSetting(env.DB, 'transcript_glossary', LEGACY_RIFFOLOGY_GLOSSARY);
     const id = await insertEpisode({ audio_key: 'riff100-test.mp3', title: 'RIFF100 - Test - Album' });
@@ -188,9 +188,12 @@ describe('transcription job', () => {
     const result = (await transcribeJob({ env, jobId: 'job-t1', params: { episode_id: id, speakers: ['Chris', 'Neil'], origin: 'https://riffology.co' }, step, progress: noProgress })) as Record<string, unknown>;
 
     expect(step.names.slice(0, 5)).toEqual(['upload audio', 'submit to AssemblyAI', 'record submission', 'wait for transcript 0', 'check status 0']);
-    expect(calls[0]).toMatchObject({ url: 'https://api.assemblyai.com/v2/upload', body: 2048, auth: 'aai-key' });
-    const submitted = calls[1].body as Record<string, unknown>;
-    expect(submitted).toMatchObject({ audio_url: 'https://cdn.assemblyai.com/upload/abc', speakers_expected: 2, speaker_labels: true });
+    // No upload: /v2/upload answers 413 for long episodes, so AssemblyAI fetches a signed link.
+    expect(calls.some((c) => c.url.endsWith('/v2/upload'))).toBe(false);
+    const submitted = calls[0].body as Record<string, unknown>;
+    expect(calls[0]).toMatchObject({ url: 'https://api.assemblyai.com/v2/transcript', auth: 'aai-key' });
+    expect(submitted).toMatchObject({ speakers_expected: 2, speaker_labels: true });
+    expect(String(submitted.audio_url)).toMatch(/^https:\/\/riffology\.co\/api\/transcripts\/audio\/job-t1\?exp=\d+&sig=/);
     expect(String(submitted.webhook_url)).toMatch(/^https:\/\/riffology\.co\/api\/transcripts\/webhook\/job-t1\?sig=/);
     expect(polls).toBe(2);
 
@@ -203,6 +206,70 @@ describe('transcription job', () => {
     expect(JSON.parse(ep!.transcript_speakers)).toMatchObject({ detected: ['A', 'B'], mapping: { A: 'Chris', B: 'Neil' }, utterance_count: 2 });
     const t = await env.DB.prepare(`SELECT * FROM transcriptions WHERE job_id = 'job-t1'`).first<Record<string, unknown>>();
     expect(t).toMatchObject({ status: 'completed', provider_id: 'tr_123', speech_model: 'assemblyai-stt-3-7', audio_seconds: 3600 });
+  });
+
+  it('uploads the audio when the admin origin is not public', async () => {
+    await setSetting(env.DB, 'ai_settings', { assemblyai_api_key: await sealSecret(env, 'aai-key') });
+    const id = await insertEpisode({ audio_key: 'local.mp3' });
+    await env.MEDIA.put('local.mp3', new Uint8Array(512));
+    const seen: { url: string; bytes?: number; audioUrl?: string }[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (url.endsWith('/v2/upload')) {
+        seen.push({ url, bytes: (await new Response(init.body).arrayBuffer()).byteLength });
+        return json({ upload_url: 'https://cdn.assemblyai.com/upload/local' });
+      }
+      if ((init.method ?? 'GET') === 'POST') {
+        seen.push({ url, audioUrl: (JSON.parse(String(init.body)) as { audio_url: string }).audio_url });
+        return json({ id: 'tr_l' });
+      }
+      return json({ id: 'tr_l', status: 'error', error: 'stop here' });
+    });
+    await expect(transcribeJob({ env, jobId: 'job-l', params: { episode_id: id, speakers: [], origin: 'http://localhost:5173' }, step: fakeStep(), progress: noProgress })).rejects.toThrow(/stop here/);
+    expect(seen[0]).toMatchObject({ url: 'https://api.assemblyai.com/v2/upload', bytes: 512 });
+    expect(seen[1]).toMatchObject({ audioUrl: 'https://cdn.assemblyai.com/upload/local' });
+  });
+
+  it('serves the audio to AssemblyAI only with a valid, unexpired signature', async () => {
+    const id = await insertEpisode({ audio_key: 'link.mp3' });
+    const bytes = Uint8Array.from({ length: 1000 }, (_, i) => i % 251);
+    await env.MEDIA.put('link.mp3', bytes, { httpMetadata: { contentType: 'audio/mpeg' } });
+    await env.DB.prepare(`INSERT INTO jobs (id, type, status, episode_id) VALUES ('job-a1', 'transcribe', 'running', ?), ('job-a2', 'zen', 'running', ?)`).bind(id, id).run();
+
+    const link = (await audioUrl(env.SECRET_KEY, 'https://show.example', 'job-a1'))!;
+    expect(link).toMatch(/^https:\/\/show\.example\/api\/transcripts\/audio\/job-a1\?exp=\d+&sig=/);
+
+    const full = await exports.default.fetch(link);
+    expect(full.status).toBe(200);
+    expect(full.headers.get('content-length')).toBe('1000');
+    expect(full.headers.get('accept-ranges')).toBe('bytes');
+    expect(new Uint8Array(await full.arrayBuffer())).toEqual(bytes);
+
+    const part = await exports.default.fetch(link, { headers: { range: 'bytes=10-19' } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get('content-range')).toBe('bytes 10-19/1000');
+    expect(new Uint8Array(await part.arrayBuffer())).toEqual(bytes.slice(10, 20));
+
+    const head = await exports.default.fetch(link, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-length')).toBe('1000');
+
+    // Tampered, missing, expired, other job, wrong job type.
+    expect((await exports.default.fetch(link.replace(/sig=.*/, 'sig=nope'))).status).toBe(403);
+    expect((await exports.default.fetch(`${BASE}/api/transcripts/audio/job-a1`)).status).toBe(403);
+    const old = (await audioUrl(env.SECRET_KEY, 'https://show.example', 'job-a1', Date.now() - 49 * 3600_000))!;
+    expect((await exports.default.fetch(old)).status).toBe(403);
+    expect(await verifyAudioSignature(env.SECRET_KEY, 'job-a1', new URL(old).searchParams.get('exp'), new URL(old).searchParams.get('sig'))).toBe(false);
+    expect((await exports.default.fetch(link.replace('job-a1', 'job-a2'))).status).toBe(403);
+    const other = (await audioUrl(env.SECRET_KEY, 'https://show.example', 'job-a2'))!;
+    expect((await exports.default.fetch(other)).status).toBe(404);
+    expect(await audioUrl(env.SECRET_KEY, 'http://localhost:5173', 'job-a1')).toBeNull();
+
+    // Not counted as a download.
+    const downloads = await env.DB.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'downloads'`).first<{ n: number }>();
+    if (downloads?.n) {
+      const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM downloads WHERE episode_id = ?').bind(id).first<{ n: number }>();
+      expect(n?.n).toBe(0);
+    }
   });
 
   it('records AssemblyAI errors on the episode without retrying', async () => {

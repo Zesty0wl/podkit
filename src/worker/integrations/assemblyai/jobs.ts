@@ -2,7 +2,8 @@
  * Transcription jobs (type 'transcribe').
  *
  * action 'transcribe' (default), params {episode_id, speakers: string[], origin}:
- *   upload the audio from R2 to AssemblyAI, submit with a signed webhook URL, then wait for the
+ *   give AssemblyAI a signed, expiring link to the audio (or, when the admin's origin isn't public,
+ *   upload it), submit with a signed webhook URL, then wait for the
  *   'transcript' event (sent by the webhook, or by the cron fallback). Each wait times out after
  *   an hour and the job checks the status itself, so a lost webhook only delays it.
  * action 'apply_glossary': re-apply the glossary corrections to every stored transcript.
@@ -17,7 +18,7 @@ import { AiError } from '../ai/types';
 import { isTransientAiError } from '../ai/errors';
 import { buildTranscriptionPayload, getAssemblyAiKey, getSpeechModels, getTranscript, submitTranscript, uploadAudio } from './client';
 import { correctVtt, getGlossary } from './glossary';
-import { saveVtt, transcriptKeyFor, webhookUrl, type SpeakerInfo } from './service';
+import { audioUrl, saveVtt, transcriptKeyFor, webhookUrl, type SpeakerInfo } from './service';
 import { extractSpeakers, transcriptStats, transcriptToVtt } from './vtt';
 
 const MAX_WAITS = 8; // x 1 hour
@@ -61,6 +62,13 @@ async function transcribe(ctx: JobContext) {
       if (!ep.audio_key) throw new NonRetryableError('Episode has no audio file');
       const obj = await env.MEDIA.get(ep.audio_key);
       if (!obj) throw new NonRetryableError(`Audio file not found in storage: ${ep.audio_key}`);
+      // Preferred: AssemblyAI fetches the audio from a private, expiring link (no size limit that
+      // matters; /v2/upload answers 413 for long episodes). Uploading is only for local origins.
+      const link = await audioUrl(env.SECRET_KEY, typeof params.origin === 'string' ? params.origin : null, jobId);
+      if (link) {
+        await obj.body.cancel();
+        return { uploadUrl: link, audioSeconds: ep.duration_seconds };
+      }
       await progress(0.05, 'Uploading audio to AssemblyAI…');
       try {
         return { uploadUrl: await uploadAudio(key, obj.body, obj.size), audioSeconds: ep.duration_seconds };

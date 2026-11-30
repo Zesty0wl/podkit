@@ -16,7 +16,7 @@ import { apiRoutes } from './api';
 import { mcpRoutes } from './mcp/routes';
 import { oauthRoutes } from './integrations/youtube/oauth';
 import { runScheduled } from './jobs/cron';
-import { transcriptWebhookRoutes } from './integrations/assemblyai/api';
+import { transcriptAudioRoutes, transcriptWebhookRoutes } from './integrations/assemblyai/api';
 import { adminShell } from './lib/admin-shell';
 
 export { JobWorkflow } from './jobs/workflow';
@@ -45,6 +45,7 @@ app.route('/', mediaRoutes);
 // Third-party webhooks: authenticated by their own HMAC signature, not cookies, so they sit
 // before the session/CSRF middleware.
 app.route('/api/transcripts/webhook', transcriptWebhookRoutes);
+app.route('/api/transcripts/audio', transcriptAudioRoutes);
 
 // Everything below may need the signed-in user.
 app.use('/api/*', loadUser, sameOrigin);
