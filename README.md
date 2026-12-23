@@ -5,6 +5,12 @@ feed, audio, public website and admin console. D1 holds the data, R2 holds the m
 Workflows run the background jobs. There are no servers to maintain, and listeners download from
 Cloudflare's network.
 
+![The PodKit dashboard: downloads for the last 30 days, a daily chart with episode releases marked, and a "Worth knowing" list of spikes, dips and trends](docs/screenshots/dashboard.webp)
+
+[Features](#features) · [Screenshots](#screenshots) · [What it costs](#what-it-costs) · [Deploy](#deploy)
+
+## Features
+
 - **A standards-compliant feed** at `/feed.xml`: Apple Podcasts and Spotify tags, Podcasting 2.0
   (GUID, transcripts, persons, soundbites, location, funding, locked), OP3 and Podtrac prefixes,
   scheduled publishing, feed redirects and `itunes:new-feed-url` for moving hosts.
@@ -38,6 +44,44 @@ Cloudflare's network.
   - **An MCP server** at `/mcp`, so AI assistants can query analytics and manage episodes using scoped API tokens.
 
 One deployment hosts one show. To run several shows, deploy one Worker per show, each with its own D1 database and R2 bucket.
+
+## Screenshots
+
+These are from [Riffology](https://riffology.co/podcast), a podcast about classic rock albums that runs on PodKit.
+
+### Your show's website
+
+| Show page | Episode page |
+| --- | --- |
+| ![Show page with artwork, description, and links to Apple Podcasts, Spotify and other apps](docs/screenshots/show-page.webp) | ![Episode page with a player, download, subscribe, share and embed buttons, and show notes](docs/screenshots/episode-page.webp) |
+
+**Themes with a live preview.** Start from a preset, fine-tune it, and check it on desktop and phone, in light and dark.
+
+![Website settings: theme presets beside a live preview of the show page](docs/screenshots/website-themes.webp)
+
+### Analytics
+
+**Know your audience.** Countries, apps, devices and episodes, for any period.
+
+![Analytics: a world map and ranked lists of countries, episodes, apps and device types](docs/screenshots/audience.webp)
+
+**Compare launches.** See how a new episode is doing against your typical release, hour by hour.
+
+![Episode launches: a new episode's cumulative downloads against the typical release, above a table of every episode](docs/screenshots/launches.webp)
+
+**Share the numbers.** Optional public stats pages show sponsors how popular each episode is.
+
+![Public episode stats page with total, first 24 hours, first 7 days and last 7 days, and a chart of downloads per day](docs/screenshots/public-stats.webp)
+
+### Publishing and insights
+
+**Step-by-step episode editor.** Artwork, audio, transcript, show notes and publishing in one place.
+
+![Episode editor with steps for title and artwork, audio, transcript and notes, details and publish](docs/screenshots/episode-editor.webp)
+
+**Zen insights.** Optional AI reports that explain your downloads and suggest what to record next.
+
+![Zen insights: a summary of the latest report with typical and best episode figures](docs/screenshots/zen-insights.webp)
 
 ## What it costs
 
