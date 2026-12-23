@@ -298,7 +298,25 @@ describe('YouTube sync', () => {
     expect(page).toContain('YouTube Data Privacy Policy');
     expect(page).toContain('mailto:host@show.example');
     expect(page).toContain('within 25 days');
+    const footer = page.slice(page.indexOf('<footer'));
+    expect(footer).toContain('href="https://github.com/Zesty0wl/podkit"');
+    expect(footer).toContain('href="https://bzwrd.co.uk"');
+    expect(page).toContain('.bzwrd-credit__caret{');
     expect(res.headers.get('Cache-Control')).toContain('max-age=3600');
+    expect(page).toContain("visible only to the podcast team's signed-in PodKit users");
+    expect(page).not.toContain('Anyone can see totals');
+  });
+
+  it('says that totals are published while the public stats are on', async () => {
+    const before = await env.DB.prepare('SELECT theme FROM podcast WHERE id = 1').first<{ theme: string }>();
+    await env.DB.prepare('UPDATE podcast SET theme = ? WHERE id = 1').bind(JSON.stringify({ preset: 'default', tokens: { show_downloads: 'true' } })).run();
+    const page = await (await exports.default.fetch(`${BASE}/yt-privacy`)).text();
+    await env.DB.prepare('UPDATE podcast SET theme = ? WHERE id = 1').bind(before!.theme).run();
+    expect(page).toContain('Anyone can see totals');
+    expect(page).toContain('potential sponsors');
+    expect(page).toContain('Last updated 23 December 2026');
+    for (const old of ['private podcast statistics', 'not used for advertising', 'The statistics are visible only', '<li>We do not share']) expect(page).not.toContain(old);
+    expect(page).not.toContain('&lt;');
   });
 
   it('disconnect revokes and deletes all YouTube data', async () => {

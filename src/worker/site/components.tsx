@@ -3,6 +3,7 @@ import type { Child } from 'hono/jsx';
 import type { Person, Podcast } from '../lib/podcast';
 import { mediaUrl, thumbKey } from '../lib/podcast';
 import { googleFontsUrl, isOn, parseNavLinks, themeCss, type ResolvedTheme } from '../../shared/theme';
+import { CREDIT_CSS, CREDIT_URL, GITHUB_MARK_PATH, SOURCE_LABEL, SOURCE_URL } from '../../shared/footer-links';
 import { INLINE_JS, PLATFORM_ICON_BASE, SITE_CSS, SITE_JS } from './assets';
 import { PLATFORMS, type SiteSettings } from './data';
 import { clock, jsonForScript, safeUrl, showYear } from './text';
@@ -103,7 +104,7 @@ export function Document(props: {
   const t = site.theme.tokens;
   const fonts = googleFontsUrl(site.theme);
   const a = props.analytics === false ? null : site.settings.analytics;
-  const css = themeCss(site.theme) + (site.theme.custom_css ? `\n${site.theme.custom_css}` : '');
+  const css = themeCss(site.theme) + '\n' + CREDIT_CSS + (site.theme.custom_css ? `\n${site.theme.custom_css}` : '');
   const config: PageConfig = { ...props.config };
   if (a?.ga) config.ga = a.ga;
   const bodyClass = [
@@ -292,6 +293,16 @@ export function SiteFooter(props: { site: Site; year?: string }) {
               {' · Powered by PodKit'}
             </>
           ) : null}
+          {' · '}
+          <a class="ftr-gh" href={SOURCE_URL} rel="noopener">
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d={GITHUB_MARK_PATH} /></svg>
+            {SOURCE_LABEL}
+          </a>
+        </p>
+        <p>
+          <a class="bzwrd-credit" href={CREDIT_URL} rel="noopener" aria-label="Designed by bzwrd">
+            Designed by <span class="bzwrd-credit__wm">bzwrd<span class="bzwrd-credit__caret" aria-hidden="true" /></span>
+          </a>
         </p>
       </div>
     </footer>

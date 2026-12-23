@@ -172,7 +172,10 @@ function TokenRow({
       return (
         <div className="flex items-center justify-between gap-4 px-4 py-3">
           {label}
-          <Switch id={id} checked={value === 'true'} onCheckedChange={(v: boolean) => onChange(v ? 'true' : 'false')} aria-label={def.label} />
+          {/* shrink-0: a long description must not squash the switch. */}
+          <div className="shrink-0">
+            <Switch id={id} checked={value === 'true'} onCheckedChange={(v: boolean) => onChange(v ? 'true' : 'false')} aria-label={def.label} />
+          </div>
         </div>
       );
     case 'color':

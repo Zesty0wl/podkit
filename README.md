@@ -21,6 +21,8 @@ Cloudflare's network.
 - **A themeable public website** with a show page, episode pages with searchable transcripts, an
   embeddable player, oEmbed, SEO and structured data, and optional Remark42 comments and privacy-friendly
   analytics. One design is restyled by theme tokens; presets are included.
+- **Public download counts** (optional, off by default): each episode's downloads in the episode list,
+  opening a simple stats page that advertisers can view. Turn it on under *Website > Sections*.
 - **An admin console:**
   - Episode editor with resumable uploads of any size.
   - Show settings and distribution links.

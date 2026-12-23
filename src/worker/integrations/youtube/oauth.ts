@@ -6,6 +6,8 @@
  */
 import { Hono } from 'hono';
 import { html, raw } from 'hono/html';
+import { CREDIT_CSS, CREDIT_URL, GITHUB_MARK_PATH, SOURCE_LABEL, SOURCE_URL } from '../../../shared/footer-links';
+import { isOn, resolveTheme, type ThemeConfig } from '../../../shared/theme';
 import type { AppEnv } from '../../types';
 import { roleAtLeast } from '../../lib/auth';
 import { sealSecret } from '../../lib/settings';
@@ -60,12 +62,16 @@ oauthRoutes.get(CALLBACK_PATH, async (c) => {
 
 /** Bump when the policy text changes. */
 export const PRIVACY_LAST_UPDATED = '27 November 2026';
+/** The same, for the wording used while download counts and stats are public (`show_downloads`). */
+export const PUBLIC_STATS_PRIVACY_LAST_UPDATED = '23 December 2026';
 
 oauthRoutes.get('/yt-privacy', async (c) => {
   const db = c.env.DB;
   const yt = await getYouTubeSettings(db);
   if (!yt.client_id) return c.notFound();
   const podcast = await getPodcast(db);
+  // The policy must describe what this site does: public stats include YouTube views.
+  const publicStats = isOn(resolveTheme(podcast.theme as ThemeConfig), 'show_downloads');
   const origin = publicOrigin(podcast, c.req.url);
   const home = `${origin}/`;
   const art = mediaUrl(origin, podcast.artwork_key);
@@ -104,6 +110,7 @@ a { color:var(--accent); }
 a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 code { font-size:.9em; background:var(--surface); border:1px solid var(--border); border-radius:4px; padding:.05rem .3rem; word-break:break-all; }
 footer { margin-top:3rem; padding-top:1.25rem; border-top:1px solid var(--border); color:var(--muted); font-size:.9rem; }
+${raw(CREDIT_CSS)}
 </style>
 </head>
 <body>
@@ -114,11 +121,11 @@ ${art ? html`<img src="${art}" alt="">` : ''}
 </header>
 
 <h1>YouTube Data Privacy Policy</h1>
-<p class="meta">Last updated ${PRIVACY_LAST_UPDATED}</p>
+<p class="meta">Last updated ${publicStats ? PUBLIC_STATS_PRIVACY_LAST_UPDATED : PRIVACY_LAST_UPDATED}</p>
 
 <div class="summary">
-<p>${title} uses <strong>YouTube API Services</strong> to bring view counts from its own YouTube channel into its private
-podcast statistics. Only the podcast's team connects a YouTube account. Listeners and website visitors are never asked
+<p>${title} uses <strong>YouTube API Services</strong> to bring view counts from its own YouTube channel into its
+${publicStats ? 'podcast statistics, and publishes totals from them on this website' : 'private podcast statistics'}. Only the podcast's team connects a YouTube account. Listeners and website visitors are never asked
 to sign in with Google, and no YouTube data about them is collected.</p>
 </div>
 
@@ -147,25 +154,36 @@ viewers, or anything outside these two permissions. We cannot upload, edit or de
 <li>We match videos to podcast episodes and count each YouTube view alongside the episode's podcast downloads, so
 the team can see an episode's total audience in one place.</li>
 <li>View counts are refreshed every ${SYNC_INTERVAL_HOURS} hours.</li>
-<li>YouTube data is used only for these statistics. It is not used for advertising, not sold, and not used to train
-AI models.</li>
+${publicStats
+    ? html`<li>We publish view totals on this website, so that listeners, and potential sponsors or partners, can see how popular
+the show is.</li>
+<li>YouTube data is used only for these statistics. It is not used to target or serve advertisements, not sold, and not
+used to train AI models.</li>`
+    : html`<li>YouTube data is used only for these statistics. It is not used for advertising, not sold, and not used to train
+AI models.</li>`}
 </ul>
 
 <h2>Who can see it</h2>
 <ul>
-<li>The statistics are visible only to the podcast team's signed-in PodKit users.</li>
+${publicStats
+    ? html`<li><strong>Anyone can see totals</strong> on our podcast page and each episode's stats page: an episode's downloads and
+YouTube views added together, how many of them were YouTube views, how they changed over time and the types of device
+used, plus the same totals for the whole show.</li>
+<li>Everything else, including figures for individual videos and YouTube views by country, is visible only to the podcast
+team's signed-in PodKit users.</li>`
+    : html`<li>The statistics are visible only to the podcast team's signed-in PodKit users.</li>`}
 <li>The team may connect its own AI assistant to PodKit (through the Model Context Protocol) to ask questions about
 the podcast's statistics. The assistant receives the same view counts, only in answer to the team's own requests.</li>
-<li>We do not share YouTube data with anyone else. We do not let third parties serve content or advertisements
-using it.</li>
+<li>${publicStats ? 'Apart from those published totals, we' : 'We'} do not share YouTube data with anyone else. We do not let third
+parties serve content or advertisements using it.</li>
 </ul>
 
 <h2>Storage and security</h2>
 <ul>
 <li>The data is stored in the podcast's PodKit database on Cloudflare, which runs this website, and is sent only over
 encrypted HTTPS connections.</li>
-<li>The Google access token is stored encrypted. Changing settings or viewing the data requires a PodKit
-administrator or team account.</li>
+<li>The Google access token is stored encrypted. Changing settings or viewing
+${publicStats ? 'anything beyond the published totals' : 'the data'} requires a PodKit administrator or team account.</li>
 <li>PodKit re-confirms with Google at least every ${AUTH_CHECK_INTERVAL_HOURS} hours that it is still allowed to
 access the channel, and refreshes the video details at the same time.</li>
 </ul>
@@ -195,7 +213,10 @@ can.</p>
 <h2>Changes</h2>
 <p>If we change how we use YouTube data, we'll update this page and the date at the top.</p>
 
-<footer><a href="${home}">${raw('&larr;')} ${title}</a></footer>
+<footer>
+<p><a href="${home}">${raw('&larr;')} ${title}</a> · <a href="${SOURCE_URL}" rel="noopener"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" style="vertical-align:-.15em"><path fill="currentColor" d="${GITHUB_MARK_PATH}"/></svg> ${SOURCE_LABEL}</a></p>
+<p><a class="bzwrd-credit" href="${CREDIT_URL}" rel="noopener" aria-label="Designed by bzwrd">Designed by <span class="bzwrd-credit__wm">bzwrd<span class="bzwrd-credit__caret" aria-hidden="true"></span></span></a></p>
+</footer>
 </main>
 </body>
 </html>`;

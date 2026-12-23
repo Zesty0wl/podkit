@@ -31,13 +31,20 @@ function EpisodeLabel(props: { site: Site; ep: EpLike; accent?: boolean }) {
   );
 }
 
-function EpisodeMeta(props: { site: Site; published: string | null; duration: number }) {
+function EpisodeMeta(props: { site: Site; published: string | null; duration: number; downloads?: { count: number; slug: string } }) {
   const date = showDate(props.published, props.site.podcast.timezone);
   const dur = humanDuration(props.duration);
   return (
     <p class="meta">
       {date ? <time datetime={props.published ?? undefined}>{date}</time> : null}
       {dur ? <span>{dur}</span> : null}
+      {props.downloads ? (
+        <span>
+          <a class="ep-dl" href={`/episode/${encodeURIComponent(props.downloads.slug)}/stats`} rel="nofollow" title="See this episode’s stats">
+            {props.downloads.count.toLocaleString('en-GB')} download{props.downloads.count === 1 ? '' : 's'}
+          </a>
+        </span>
+      ) : null}
     </p>
   );
 }
@@ -50,7 +57,10 @@ function audioPath(ep: { audio_key: string | null }): string | null {
 // Show page
 // ---------------------------------------------------------------------------
 
-export function EpisodeItems(props: { site: Site; list: ListResult; query: ListQuery }) {
+/** Downloads by episode id, or null when the show doesn't publish them. */
+export type DownloadCounts = Record<string, number> | null;
+
+export function EpisodeItems(props: { site: Site; list: ListResult; query: ListQuery; counts: DownloadCounts }) {
   const { site, list, query } = props;
   const pages = Math.max(1, Math.ceil(list.matched / query.perPage));
   const filtered = !!query.q || query.season !== null;
@@ -82,7 +92,8 @@ export function EpisodeItems(props: { site: Site; list: ListResult; query: ListQ
                 <div class="ep-body">
                   <EpisodeLabel site={site} ep={ep} />
                   <h3><a href={href}>{ep.title}</a></h3>
-                  <EpisodeMeta site={site} published={ep.published_at} duration={ep.duration_seconds} />
+                  <EpisodeMeta site={site} published={ep.published_at} duration={ep.duration_seconds}
+                    downloads={props.counts ? { count: props.counts[ep.id] ?? 0, slug: ep.slug } : undefined} />
                   <p class="ep-ex">{metaDescription(ep.description, '', 200)}</p>
                 </div>
                 {src ? (
@@ -115,6 +126,7 @@ export function ShowPage(props: {
   head: Head;
   list: ListResult;
   query: ListQuery;
+  counts: DownloadCounts;
   aboutHtml: string;
 }) {
   const { site, list, query } = props;
@@ -178,7 +190,8 @@ export function ShowPage(props: {
                 <div>
                   <p class="label accent">Latest episode</p>
                   <h2 id="latest-title"><a href={`/episode/${encodeURIComponent(latest.slug)}`}>{latest.title}</a></h2>
-                  <EpisodeMeta site={site} published={latest.published_at} duration={latest.duration_seconds} />
+                  <EpisodeMeta site={site} published={latest.published_at} duration={latest.duration_seconds}
+                    downloads={props.counts ? { count: props.counts[latest.id] ?? 0, slug: latest.slug } : undefined} />
                   <p>{metaDescription(latest.description, '', 220)}</p>
                   <Player src={audioPath(latest)} type={latest.audio_mime_type} title={latest.title} show={p.title}
                     slug={latest.slug} duration={latest.duration_seconds} art={(image(site.origin, latest.artwork_key) ?? site.showArt)?.abs} />
@@ -215,7 +228,7 @@ export function ShowPage(props: {
               </form>
             ) : null}
             <div id="pk-episodes">
-              <EpisodeItems site={site} list={list} query={query} />
+              <EpisodeItems site={site} list={list} query={query} counts={props.counts} />
             </div>
           </div>
         </section>

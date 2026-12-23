@@ -6,6 +6,19 @@ To update a deployment, see "Updating an existing deployment" in the README. Cha
 
 ## Unreleased
 
+### Added
+
+- **Public download counts and episode stats (off by default).** Turn on *Download counts and stats* under *Website > Sections* to show each episode's downloads in the episode list and on the featured episode. The count opens a simple public page for that episode, for example for advertisers: downloads over time, growth against a typical episode, listening sources, podcast apps, devices, countries a short summary of the show, and a *Work with us* button for sponsors. The button emails the address in the feed unless *Sponsorship contact* sets another address or a web page. It uses the admin console's own queries, shares only totals, and caches them for up to 10 minutes. The page is linked only from the count, is hidden from search engines and the sitemap, and is a 404 while the setting is off. If YouTube is connected its views are included, and the YouTube privacy page says so while the setting is on; check that this suits your agreement with YouTube. (2026-12-23)
+- **Footer links.** Every public page's footer links to PodKit on GitHub, with the GitHub logo, and carries the "Designed by bzwrd" credit. (2026-12-23)
+
+### Changed
+
+- **YouTube privacy page.** While *Download counts and stats* is on, `/yt-privacy` says that view totals are published, what they include and who can see them. With the setting off, the wording is unchanged. (2026-12-23)
+
+### Fixed
+
+- **Website settings.** A long description no longer squashes the switch beside it. (2026-12-23)
+
 ### Changed
 
 - **Listener privacy. Needs migration 0007.** Every download now has a listener ID such as `L-3f9a2c1e04b7`: a keyed hash of the IP address and app (user agent) made with the deployment's `SECRET_KEY`, which can't be turned back into an address. Raw IP addresses are deleted 24 hours after the request; each download keeps the listener ID, a coarse network (IPv4 /16 or the first three IPv6 parts) for the Networks view, and the country, city and network owner as before. Everyone, admins included, now sees listener IDs in the download log, the explorer, the bot and scraper check, MCP tools and AI reports; the masked form no longer shows the first three parts of the address. The download log search no longer matches IP addresses, and typing a listener ID into it shows that listener. Backups no longer include IP addresses. (2026-11-30)

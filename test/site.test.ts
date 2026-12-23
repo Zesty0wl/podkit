@@ -10,6 +10,7 @@ import { correctText, parseVtt } from '../src/worker/site/transcript';
 import { sanitizeHtml } from '../src/worker/site/sanitize';
 import { sha256Base64 } from '../src/worker/site/headers';
 import { INLINE_JS } from '../src/worker/site/assets';
+import { statsContact } from '../src/worker/site/stats-page';
 
 const BASE = 'https://riffology.test';
 const get = (path: string, init?: RequestInit) => exports.default.fetch(new Request(BASE + path, init));
@@ -410,5 +411,82 @@ describe('legacy redirects', () => {
     expect(r.headers.get('Location')).toBe('https://podcast.example.com/feed.xml');
     const bad = await exports.default.fetch('https://podkit.test/evil', { redirect: 'manual' });
     expect(bad.status).toBe(404);
+  });
+});
+
+describe('public download stats', () => {
+  it('builds the sponsorship contact from the setting, else the feed email', () => {
+    expect(statsContact('', 'info@riffology.test', 'A & B', 'Ep')).toMatchObject({ email: 'info@riffology.test' });
+    expect(statsContact('', 'info@riffology.test', 'A & B', 'Ep')!.href).toContain('mailto:info@riffology.test?subject=Sponsorship%20or%20collaboration%3A%20A%20%26%20B&body=');
+    expect(statsContact('ads@x.test', 'info@riffology.test', 'S', 'E')!.email).toBe('ads@x.test');
+    expect(statsContact('https://x.test/sponsor', 'info@riffology.test', 'S', 'E')).toEqual({ href: 'https://x.test/sponsor', email: null });
+    expect(statsContact('javascript:alert(1)', '', 'S', 'E')).toBeNull();
+  });
+
+  const setOption = (on: boolean) =>
+    env.DB.prepare('UPDATE podcast SET theme = ? WHERE id = 1')
+      .bind(JSON.stringify({ ...legacyThemeConfig('riffology'), ...(on ? { options: { show_downloads: true } } : {}) })).run();
+
+  it('is off by default in every preset', async () => {
+    for (const p of THEME_PRESETS) expect(resolveTheme({ preset: p.id }).tokens.show_downloads).toBe('false');
+    await setOption(false);
+    expect(await (await get('/podcast')).text()).not.toContain('/stats"');
+    expect((await get('/episode/riff096-nin/stats')).status).toBe(404);
+  });
+
+  it('shows counts in the list and a stats page with aggregates only', async () => {
+    const ins = env.DB.prepare(
+      `INSERT INTO downloads (ts, date, hour, episode_id, episode_slug, filename, ip, country_code, country_name, city, referrer, user_agent,
+         platform, device_type, is_unique, is_bot, source, views, listener)
+       VALUES (?, ?, 13, 2, 'riff096-nin', 'x.mp3', '', ?, '', 'Secretville', 'https://private.example/', 'UA', ?, 'Mobile', ?, ?, ?, ?, ?)`,
+    );
+    await env.DB.batch([
+      ins.bind('2026-06-22T13:00:00Z', '2026-06-22', 'GB', 'overcast', 1, 0, 'media', 1, 'aaaaaaaaaaaa'),
+      ins.bind('2026-06-24T13:00:00Z', '2026-06-24', 'US', 'web', 1, 0, 'media', 1, 'bbbbbbbbbbbb'),
+      ins.bind('2026-06-24T14:00:00Z', '2026-06-24', '', 'youtube', 1, 0, 'youtube', 1500, 'youtube'),
+      ins.bind('2026-06-24T15:00:00Z', '2026-06-24', 'FR', 'bot', 0, 1, 'media', 1, 'cccccccccccc'),
+    ]);
+    await setOption(true);
+    await env.DB.prepare(`UPDATE podcast SET email = 'info@riffology.test' WHERE id = 1`).run();
+    const list = await (await get('/podcast')).text();
+    expect(list).toMatch(/href="\/episode\/riff096-nin\/stats"[^>]*>\s*1,502 downloads/);
+    expect(await (await get('/podcast?partial=1')).text()).toContain('/episode/riff096-nin/stats');
+    // The featured episode card has the counter too.
+    await env.DB.prepare('UPDATE podcast SET theme = ? WHERE id = 1')
+      .bind(JSON.stringify({ ...legacyThemeConfig('riffology'), options: { show_downloads: true, show_latest: true } })).run();
+    const featured = await (await get('/podcast')).text();
+    expect(featured.slice(featured.indexOf('class="feature"'), featured.indexOf('id="episodes"'))).toMatch(/riff096-nin\/stats"[^>]*>\s*1,502 downloads/);
+    await setOption(true);
+
+    const res = await get('/episode/riff096-nin/stats');
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('noindex, nofollow');
+    expect(html).toContain('Includes 1,500 YouTube views');
+    expect(html).toContain('href="mailto:info@riffology.test?subject=');
+    for (const s of ['Overcast', 'Web browsers', 'United Kingdom', 'About Riffology &lt;Test&gt;']) expect(html).toContain(s);
+    expect(html.slice(html.indexOf('<h3>Podcast apps'), html.indexOf('<h3>Devices'))).toContain('YouTube');
+    for (const s of ['Secretville', 'private.example', 'aaaaaaaaaaaa', 'France', '<script>alert', 'NaN', 'undefined']) expect(html).not.toContain(s);
+
+    // An episode without downloads, unreleased episodes, and nothing linking here but the counter.
+    expect(await (await get('/episode/riff001-metallica/stats')).text()).not.toContain('NaN');
+    expect((await get('/episode/draft-ep/stats')).status).toBe(404);
+    expect((await get('/episode/future-ep/stats')).status).toBe(404);
+    expect(await (await get('/episode/riff096-nin')).text()).not.toContain('riff096-nin/stats');
+    expect(await (await get('/podcast/sitemap.xml')).text()).not.toContain('/stats');
+    await setOption(false);
+    expect((await get('/episode/riff096-nin/stats')).status).toBe(404);
+  });
+});
+
+describe('footer links', () => {
+  it('links to the source and carries the bzwrd credit on every public page', async () => {
+    for (const path of ['/podcast', '/episode/riff096-nin', '/no/such/page']) {
+      const html = await (await get(path)).text();
+      const footer = html.slice(html.indexOf('<footer'));
+      expect(footer, path).toContain('href="https://github.com/Zesty0wl/podkit"');
+      expect(footer, path).toContain('href="https://bzwrd.co.uk"');
+      expect(html, path).toContain('.bzwrd-credit__caret{');
+    }
   });
 });

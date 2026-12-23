@@ -21,6 +21,8 @@ import {
 import { buildCsp, emptySources, originOf, pageResponse, sha256Base64, type CspSources } from './headers';
 import { INLINE_JS } from './assets';
 import { EmbedPage, EpisodeItems, EpisodePage, NotFoundPage, ShowPage, type Chapter } from './pages';
+import { EpisodeStatsPage } from './stats-page';
+import { publicEpisodeCounts, publicEpisodeStats } from '../stats/public';
 import { sanitizeHtml } from './sanitize';
 import { cleanEpisodeTitle, correctMetadataBlock, durationLabel, iso8601Duration, metaDescription, releaseLabel } from './seo';
 import { xmlEscape } from './text';
@@ -99,6 +101,20 @@ async function render(c: C, el: unknown, opts: { site: Site; status?: number; em
   return pageResponse(c.req.raw, html, { status: opts.status, embed: opts.embed, csp });
 }
 
+/**
+ * Aggregated stats scan the whole downloads table, so public pages share a cached copy. Kept in
+ * the data centre's cache under a path that no route serves.
+ */
+async function cachedStats<T>(c: C, name: string, seconds: number, load: () => Promise<T>): Promise<T> {
+  const cache = (caches as unknown as { default: Cache }).default;
+  const key = new URL(`/__podkit-cache/${name}`, c.req.url).href;
+  const hit = await cache.match(key);
+  if (hit) return hit.json<T>();
+  const data = await load();
+  c.executionCtx.waitUntil(cache.put(key, Response.json(data, { headers: { 'Cache-Control': `public, max-age=${seconds}` } })));
+  return data;
+}
+
 // ---------------------------------------------------------------------------
 // Show page
 // ---------------------------------------------------------------------------
@@ -127,10 +143,13 @@ siteRoutes.get('/podcast', async (c) => {
   const t = site.theme.tokens;
   const order = t.episode_order === 'oldest' || (t.episode_order === 'auto' && site.podcast.podcast_type === 'serial') ? 'oldest' : 'newest';
   const query = parseListQuery(c, Number(t.per_page) || 20, order);
-  const list = await listEpisodes(c.env.DB, query);
+  const [list, counts] = await Promise.all([
+    listEpisodes(c.env.DB, query),
+    isOn(site.theme, 'show_downloads') ? cachedStats(c, 'episode-counts', 300, () => publicEpisodeCounts(c.env.DB)) : null,
+  ]);
 
   if (c.req.query('partial') === '1') {
-    const el = EpisodeItems({ site, list, query });
+    const el = EpisodeItems({ site, list, query, counts });
     const html = String(await (el as unknown as { toString(): string | Promise<string> }).toString());
     return pageResponse(c.req.raw, html, { csp: `default-src 'none'; frame-ancestors 'none'`, extraHeaders: { 'X-Robots-Tag': 'noindex' } });
   }
@@ -160,7 +179,7 @@ siteRoutes.get('/podcast', async (c) => {
     },
   };
   const aboutHtml = isOn(site.theme, 'show_about') ? await sanitizeHtml(p.description) : '';
-  return render(c, ShowPage({ site, head, list, query, aboutHtml }), { site });
+  return render(c, ShowPage({ site, head, list, query, counts, aboutHtml }), { site });
 });
 
 function seriesNode(site: Site): Record<string, unknown> {
@@ -329,6 +348,27 @@ siteRoutes.get('/episode/:slug', async (c) => {
     }),
     { site, comments: remark?.host ?? null },
   );
+});
+
+/**
+ * Public stats for one episode. Only linked from the download counter on the show page (theme
+ * option `show_downloads`): a 404 while that is off, never indexed and not in the sitemap.
+ */
+siteRoutes.get('/episode/:slug/stats', async (c) => {
+  const site = await loadSite(c);
+  if (!isOn(site.theme, 'show_downloads')) return notFound(c, 'page');
+  const ep = await findEpisode(c, c.req.param('slug'));
+  if (ep instanceof Response) return ep;
+  const stats = ep && (await cachedStats(c, `episode-stats-2/${ep.id}`, 600, () => publicEpisodeStats(c.env.DB, ep.id)));
+  if (!ep || !stats) return notFound(c, 'episode');
+  const clean = cleanEpisodeTitle(ep.title);
+  const head: Head = {
+    title: `${clean} stats · ${site.podcast.title}`,
+    description: `Downloads, podcast apps and audience for ${clean}.`,
+    canonical: `${site.origin}/episode/${encodeURIComponent(ep.slug)}/stats`,
+    robots: 'noindex, nofollow',
+  };
+  return render(c, EpisodeStatsPage({ site, head, ep, stats }), { site });
 });
 
 // ---------------------------------------------------------------------------
