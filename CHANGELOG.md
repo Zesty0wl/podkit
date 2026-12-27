@@ -26,6 +26,7 @@ To update a deployment, see "Updating an existing deployment" in the README. Cha
 
 ### Added
 
+- **Sign in with Google.** Admins can turn on a Google button for the sign-in page under *Users*, using their own Google OAuth client. Only people already on the Users page can use it, matched by email address, and passwords keep working. Off by default; no migration needed. (2026-12-28)
 - **Show IP address, for admins, within 24 hours.** In the download log, an admin signed in to the console can open a request from the last 24 hours and choose *Show IP address*, for example to look into misuse or exclude a scraper. Every reveal is written to the activity log with the admin, the listener ID and the episode (never the address). MCP's `get_download_log` with `include_full_ips` (admin tokens) adds addresses from the last 24 hours and is recorded the same way. (2026-11-30)
 - **Privacy backfill.** After migration 0007, the 5-minute scheduled task starts a `privacy_backfill` job that gives past downloads listener IDs and networks, computed from their stored addresses, then deletes addresses older than 24 hours. It works through about 2,500 rows per step and takes a few minutes for 100,000 rows; listener counts for older days are too low until it finishes, and the download log shows how many rows are left. Imported Docker rows and restored backups are handled the same way. (2026-11-30)
 

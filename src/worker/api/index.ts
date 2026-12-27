@@ -14,6 +14,7 @@ import { zenApi } from '../integrations/zen/api';
 import { transcriptApi } from '../integrations/assemblyai/api';
 import { socialApi } from '../integrations/social/api';
 import { youtubeApi } from '../integrations/youtube/api';
+import { googleSignInApi } from '../integrations/google-sign-in/api';
 import { podcastIndexApi } from '../integrations/podcastindex/api';
 import { vaultApi } from '../integrations/vault/api';
 import { mcpAdminApi } from '../mcp/admin-api';
@@ -33,6 +34,7 @@ export const apiRoutes = new Hono<AppEnv>()
   .route('/transcripts', transcriptApi) //  /api/transcripts/* AssemblyAI + webhook
   .route('/social', socialApi) //           /api/social/*
   .route('/youtube', youtubeApi) //         /api/youtube/*
+  .route('/google-sign-in', googleSignInApi) // /api/google-sign-in
   .route('/podcastindex', podcastIndexApi) // /api/podcastindex/*
   .route('/vault', vaultApi) //             /api/vault/*
   .route('/mcp', mcpAdminApi) //            /api/mcp/*         tokens + enable switch

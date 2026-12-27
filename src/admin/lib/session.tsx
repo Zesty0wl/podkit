@@ -17,13 +17,15 @@ export interface SessionInfo {
   podcast: { title: string; artwork_url: string | null; public_url: string; setup_completed: boolean } | null;
   /** True when no admin exists yet (first run). */
   needs_setup: boolean;
+  /** "Sign in with Google" is set up and on. */
+  google_sign_in: boolean;
   version: string;
   /** Optional integrations that are set up (null when signed out). */
   features: { ai: boolean; vault: boolean } | null;
 }
 
 export const SessionContext = createContext<{ session: SessionInfo; refresh: () => Promise<void> }>({
-  session: { user: null, podcast: null, needs_setup: false, version: '', features: null },
+  session: { user: null, podcast: null, needs_setup: false, google_sign_in: false, version: '', features: null },
   refresh: async () => {},
 });
 

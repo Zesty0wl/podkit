@@ -163,7 +163,7 @@ export function App() {
   }
 
   return (
-    <SessionContext.Provider value={{ session: session ?? { user: null, podcast: null, needs_setup: false, version: '', features: null }, refresh }}>
+    <SessionContext.Provider value={{ session: session ?? { user: null, podcast: null, needs_setup: false, google_sign_in: false, version: '', features: null }, refresh }}>
       <LinkProvider component={AppLink}>
         <Toasty toastManager={toasts}>{body}</Toasty>
       </LinkProvider>
