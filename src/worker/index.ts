@@ -15,6 +15,7 @@ import { siteRoutes } from './site/routes';
 import { apiRoutes } from './api';
 import { mcpRoutes } from './mcp/routes';
 import { oauthRoutes } from './integrations/youtube/oauth';
+import { googleSignInRoutes } from './integrations/google-sign-in/routes';
 import { runScheduled } from './jobs/cron';
 import { transcriptAudioRoutes, transcriptWebhookRoutes } from './integrations/assemblyai/api';
 import { adminShell } from './lib/admin-shell';
@@ -56,6 +57,7 @@ app.route('/api', apiRoutes);
 app.route('/', mcpRoutes);
 // Kept at its Docker-era path so existing Google OAuth clients keep working.
 app.route('/', oauthRoutes);
+app.route('/', googleSignInRoutes);
 
 // Admin console (single-page app). Client-side routes all load the same shell (lib/admin-shell.ts).
 app.get('/admin', adminShell);

@@ -28,7 +28,7 @@ R2, Workflows, Images and Cron. One deployment hosts one show.
 | `src/worker/stats/` | User-agent classification, app and bot lists (daily refresh), download counting rules, stats queries, `/api/stats` |
 | `src/worker/site/` | Public website (server-rendered Hono JSX), embed player, oEmbed, theme presets |
 | `src/worker/api/` | Admin JSON API: auth, episodes, podcast settings, users, uploads, jobs, activity, backup |
-| `src/worker/integrations/` | `zen` (AI), `assemblyai`, `social` (Omnipost), `youtube`, `podcastindex`, `vault` |
+| `src/worker/integrations/` | `zen` (AI), `assemblyai`, `social` (Omnipost), `youtube`, `podcastindex`, `vault`, `google-sign-in` (console sign-in, OpenID Connect) |
 | `src/worker/mcp/` | MCP server (`/mcp`, Streamable HTTP, JSON responses) and token admin API |
 | `src/worker/jobs/` | `JobWorkflow` (one Workflow class, handler per job type), `startJob`, cron dispatch |
 | `src/admin/` | Admin console: React 19 + Kumo + Tailwind 4, tiny router, lazy pages per feature |

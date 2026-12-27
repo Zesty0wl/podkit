@@ -210,11 +210,18 @@ runbook:
 | Transcription | *AI & transcription* | An AssemblyAI API key |
 | Social media | *Social media* | An Omnipost instance and API token |
 | YouTube views | *YouTube* | A Google Cloud OAuth client with the YouTube Data and Analytics APIs enabled. Use the redirect URI shown on the page. |
+| Google sign-in | *Users* | A Google Cloud OAuth client of type Web application, with the redirect URI shown on the page. See below. |
 | Podcast Index | *Podcast Index* | A free API key from podcastindex.org |
 | MCP server | *MCP server* | Nothing; create a token there |
 | Riffology Vault album art | `/admin/vault` (listed in the sidebar once a key is saved) | A Vault API key |
 
 API keys are encrypted at rest with your `SECRET_KEY`, and the console never shows them in full again.
+
+**Google sign-in** is off until an admin turns it on. It adds a button to the sign-in page for people who
+are already on the *Users* page: the email on their PodKit account must match their Gmail or Google
+Workspace address. It never creates accounts, and passwords keep working. Suspending someone's Google
+account stops new sign-ins with it, but not a session that is already open or their password: deactivate
+them on the *Users* page to shut both off straight away.
 
 To connect an AI assistant to the MCP server:
 

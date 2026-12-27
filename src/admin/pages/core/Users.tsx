@@ -16,6 +16,7 @@ import { useConfirm } from '../../components/ConfirmDialog';
 import { formatDateTime, relativeTime } from '../../components/format';
 import { notify } from '../../components/toast';
 import { ErrorState, Loading, PageHeader } from '../../components/ui';
+import { GoogleSignInSettings } from './GoogleSignInSettings';
 import { SettingsPage } from './settings-ui';
 
 interface UserRow {
@@ -350,6 +351,7 @@ export default function Users() {
           );
         })}
       </ul>
+      <GoogleSignInSettings />
       {editing && (
         <UserDialog
           key={editing === 'new' ? 'new' : editing.id}
