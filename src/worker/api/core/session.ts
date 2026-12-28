@@ -6,7 +6,7 @@ import { getPodcast, thumbKey } from '../../lib/podcast';
 import { mediaPath } from './episodes';
 import { getAiSettings, isProviderId } from '../../integrations/ai';
 import { signInMethods, type Methods } from '../../sign-in/settings';
-import { getVaultSettings } from '../../integrations/vault/client';
+import { vaultOffered } from '../../integrations/vault/client';
 
 export const APP_VERSION = '1.0.0-alpha.1';
 
@@ -17,16 +17,16 @@ export interface SessionInfo {
   /** The ways to sign in that are set up. */
   sign_in: Methods;
   version: string;
-  /** Optional integrations that are set up, so the console can hide what can't work (signed in only). */
+  /** Optional integrations this deployment has, so the console can hide what can't work (signed in only). */
   features: { ai: boolean; vault: boolean } | null;
 }
 
-/** Cheap checks (no decryption): a provider with a stored key; a stored Vault API key. */
-async function features(db: D1Database): Promise<NonNullable<SessionInfo['features']>> {
-  const [ai, vault] = await Promise.all([getAiSettings(db), getVaultSettings(db)]);
+/** Cheap checks (no decryption): a provider with a stored key; a deployment that offers the Vault. */
+async function features(env: Env): Promise<NonNullable<SessionInfo['features']>> {
+  const ai = await getAiSettings(env.DB);
   return {
     ai: isProviderId(ai.provider) && !!ai[`${ai.provider}_api_key`],
-    vault: !!vault.api_key_enc,
+    vault: vaultOffered(env),
   };
 }
 
@@ -59,6 +59,6 @@ export async function sessionInfo(c: Context<AppEnv>, user = c.var.user): Promis
     needs_setup: needs,
     sign_in: await signInMethods(c.env),
     version: APP_VERSION,
-    features: user ? await features(c.env.DB) : null,
+    features: user ? await features(c.env) : null,
   };
 }

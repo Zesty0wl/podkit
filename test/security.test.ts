@@ -345,7 +345,7 @@ describe('security regressions (API)', () => {
 
   it('tells the console which optional integrations are set up (findings 14 and 15)', async () => {
     const before = await (await editor('/api/auth/me')).json<{ features: { ai: boolean; vault: boolean } }>();
-    expect(before.features).toEqual({ ai: false, vault: false });
+    expect(before.features).toEqual({ ai: false, vault: true }); // RIFFOLOGY_VAULT is on in vitest.config.ts
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('ai_settings', ?)`).bind(JSON.stringify({ provider: 'anthropic', anthropic_api_key: { $enc: 'x' } })),
       env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('vault', ?)`).bind(JSON.stringify({ enabled: true, api_key_enc: { $enc: 'x' } })),

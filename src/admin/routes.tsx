@@ -12,6 +12,8 @@ export interface RouteDef {
   role?: Role;
   /** Render without the app chrome (login, setup). */
   bare?: boolean;
+  /** Only on deployments that have this optional feature; elsewhere the page doesn't exist. */
+  feature?: 'vault';
 }
 
 const p = (load: () => Promise<{ default: ComponentType }>) => lazy(load);
@@ -53,7 +55,7 @@ export const ROUTES: RouteDef[] = [
   { path: '/admin/social', component: p(() => import('./pages/social/SocialSettings')), role: 'admin' },
   { path: '/admin/youtube', component: p(() => import('./pages/youtube/YouTube')), role: 'admin' },
   { path: '/admin/podcastindex', component: p(() => import('./pages/podcastindex/PodcastIndex')), role: 'admin' },
-  { path: '/admin/vault', component: p(() => import('./pages/vault/VaultSettings')), role: 'admin' },
+  { path: '/admin/vault', component: p(() => import('./pages/vault/VaultSettings')), role: 'admin', feature: 'vault' },
 ];
 
 export interface NavItem {

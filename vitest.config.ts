@@ -10,7 +10,7 @@ export default defineConfig(async () => {
         main: './src/worker/index.ts',
         wrangler: { configPath: './wrangler.jsonc' },
         miniflare: {
-          bindings: { TEST_MIGRATIONS: migrations, SECRET_KEY: 'test-secret-key-0123456789abcdef0123456789abcdef' },
+          bindings: { TEST_MIGRATIONS: migrations, SECRET_KEY: 'test-secret-key-0123456789abcdef0123456789abcdef', RIFFOLOGY_VAULT: 'true' },
         },
       }),
     ],

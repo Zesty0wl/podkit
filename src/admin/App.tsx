@@ -141,7 +141,7 @@ export function App() {
     );
   } else if (redirect) {
     body = null;
-  } else if (!match) {
+  } else if (!match || (match.route.feature && !session.features?.[match.route.feature])) {
     body = (
       <Shell session={session}>
         <NotFound />

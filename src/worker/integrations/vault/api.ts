@@ -1,6 +1,7 @@
 /**
  * /api/vault: Riffology Vault settings (admin) and the episode artwork picker (editor).
- * Optional: everything except the settings endpoints answers 409 until the Vault is set up.
+ * Only for deployments with RIFFOLOGY_VAULT set to "true"; on any other, all of this is a 404.
+ * Everything except the settings endpoints answers 409 until the Vault is set up.
  */
 import { Hono } from 'hono';
 import type { AppEnv } from '../../types';
@@ -21,10 +22,15 @@ import {
   recordArtworkUse,
   recordsUsage,
   saveVaultSettings,
+  vaultOffered,
   type VaultSettings,
 } from './client';
 
 export const vaultApi = new Hono<AppEnv>();
+vaultApi.use('*', async (c, next) => {
+  if (!vaultOffered(c.env)) notFound();
+  await next();
+});
 vaultApi.use('*', requireRole('editor'));
 const admin = requireRole('admin');
 

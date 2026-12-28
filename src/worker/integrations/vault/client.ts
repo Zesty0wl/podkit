@@ -34,6 +34,11 @@ export interface VaultSettings {
   [k: string]: unknown;
 }
 
+/** Whether this deployment offers the Vault at all (the RIFFOLOGY_VAULT variable in its Wrangler config). */
+export function vaultOffered(env: Env): boolean {
+  return env.RIFFOLOGY_VAULT === 'true';
+}
+
 export async function getVaultSettings(db: D1Database): Promise<VaultSettings> {
   const s = await getSetting<VaultSettings>(db, SETTINGS_KEY, {});
   return s && typeof s === 'object' ? { ...s } : {};

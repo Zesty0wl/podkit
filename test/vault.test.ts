@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { env } from 'cloudflare:test';
 import { exports } from 'cloudflare:workers';
+import worker from '../src/worker/index';
 import { run } from '../src/worker/lib/db';
 import { sha256Hex } from '../src/worker/lib/crypto';
 import { getSetting } from '../src/worker/lib/settings';
@@ -84,6 +85,17 @@ describe('Vault client', () => {
     await expect(new VaultClient('rv_api_good').albumArt('not-an-id')).rejects.toBeInstanceOf(VaultError);
     expect(isMbid(MBID)).toBe(true);
     expect(isMbid('ABC')).toBe(false);
+  });
+});
+
+describe('A deployment without RIFFOLOGY_VAULT', () => {
+  it.each([undefined, 'false', ''])('has no Vault, even with a key saved (%s)', async (value) => {
+    const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
+    const get = (path: string, vault: string | undefined) =>
+      worker.fetch(new Request(`${BASE}${path}`, { headers: { Authorization: `Bearer ${tokens.admin}` } }), { ...env, RIFFOLOGY_VAULT: vault } as Env, ctx);
+    for (const path of ['status', 'settings', 'search?q=Paranoid']) expect((await get(`/api/vault/${path}`, value)).status).toBe(404);
+    expect(((await (await get('/api/auth/me', value)).json()) as { features: { vault: boolean } }).features.vault).toBe(false);
+    expect((await get('/api/vault/status', 'true')).status).toBe(200);
   });
 });
 

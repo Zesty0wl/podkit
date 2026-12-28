@@ -39,6 +39,9 @@
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "upload_source_maps": true,
 
+  // Only for shows with a Riffology Vault API key: offers its album covers as episode artwork.
+  // "vars": { "RIFFOLOGY_VAULT": "true" },
+
   // SECRET_KEY: 32+ random bytes (openssl rand -hex 32). Signs sessions and encrypts stored API keys.
   // Set it with `wrangler secret put SECRET_KEY`; for local dev put it in .dev.vars.
   "secrets": { "required": ["SECRET_KEY"] }

@@ -343,7 +343,8 @@ function EditEpisode({ id }: { id: number }) {
                   disabled={readOnly}
                   label="Episode artwork"
                   extra={
-                    !readOnly && (
+                    !readOnly &&
+                    session.features?.vault && (
                       <Suspense fallback={null}>
                         <VaultArtPicker
                           episodeId={ep.id}
