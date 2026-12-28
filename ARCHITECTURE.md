@@ -37,6 +37,7 @@ R2, Workflows, Images and Cron. One deployment hosts one show.
 | `migrations/` | D1 schema (`wrangler d1 migrations`) |
 | `tools/migrate/` | Docker PodKit → Cloudflare migration (export script + importer) |
 | `lists/agents.json` | PodKit's additions to the OPAWG app and bot lists, read daily by every deployment (see `lists/README.md`) |
+| `tools/transcriber/` | Transcribes episodes on the owner's Mac; polls `/api/transcripts/local/*` for work |
 | `tools/lists/` | Refreshes the built-in copy of the OPAWG lists (`npm run lists:snapshot`) |
 
 ## Conventions

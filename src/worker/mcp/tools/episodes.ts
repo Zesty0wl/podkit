@@ -12,10 +12,11 @@
  */
 import { all, first, type SqlValue } from '../../lib/db';
 import { mapEpisode, thumbKey, type Episode } from '../../lib/podcast';
-import { nowIso } from '../../lib/time';
+import { nowIso, toIso } from '../../lib/time';
 import { logEvent } from '../../lib/events';
-import { cancelJob, startJob } from '../../jobs/queue';
-import { getAssemblyAiKey } from '../../integrations/assemblyai/client';
+import { cancelJob } from '../../jobs/queue';
+import { cleanNames, PROVIDER_LABEL, startTranscription, TranscriptionError, type Provider } from '../../integrations/assemblyai/local';
+import { speakerInfoFromVtt, UPLOAD_LINK_SECONDS, uploadUrl } from '../../integrations/assemblyai/service';
 import {
   correctDescriptionMeta,
   deleteUnusedMedia,
@@ -76,7 +77,7 @@ const EPISODE_FIELDS: Record<string, JsonSchema> = {
       'check get_episode for audio_import.',
   },
   artwork_url: { type: 'string', description: 'http(s) URL of square JPEG/PNG artwork, at least 1400x1400px' },
-  transcript_vtt: { type: 'string', description: 'Full WebVTT transcript text (must start with WEBVTT)' },
+  transcript_vtt: { type: 'string', description: 'Full WebVTT transcript text (must start with WEBVTT). For a file, or anything longer than a few minutes, use create_transcript_upload instead' },
 };
 
 const PUBLISH_PROPS: Record<string, JsonSchema> = {
@@ -182,13 +183,14 @@ async function importArtwork(ctx: ToolContext, url: string, slug: string): Promi
   return { key: stored.key, warnings: stored.warnings };
 }
 
-async function importTranscript(ctx: ToolContext, text: unknown, slug: string): Promise<string> {
+/** Stores a transcript and returns its columns: the new file, and the speaker names in it (not the last transcript's). */
+async function importTranscript(ctx: ToolContext, text: unknown, slug: string): Promise<{ transcript_key: string; transcript_speakers: Record<string, unknown> }> {
   const raw = String(text ?? '').replace(/^﻿/, '');
   if (!raw.trimStart().startsWith('WEBVTT')) throw new ToolError('transcript_vtt must be WebVTT text starting with "WEBVTT"');
   const vtt = await guard(() => toVtt(raw));
   const key = freshKey('transcripts/', slug, 'vtt');
   await storeTranscript(ctx.env.MEDIA, key, vtt);
-  return key;
+  return { transcript_key: key, transcript_speakers: { ...speakerInfoFromVtt(vtt, {}) } };
 }
 
 /**
@@ -401,7 +403,11 @@ export const episodeWriteTools: ToolDef[] = [
           written.push(art.key, thumbKey(art.key));
           warnings.push(...art.warnings);
         }
-        if (args.transcript_vtt) written.push((cols.transcript_key = await importTranscript(ctx, args.transcript_vtt, slug)) as string);
+        if (args.transcript_vtt) {
+          const t = await importTranscript(ctx, args.transcript_vtt, slug);
+          Object.assign(cols, t);
+          written.push(t.transcript_key);
+        }
         if (target && !goesLive) {
           cols.status = target.status;
           cols.published_at = target.published_at;
@@ -465,7 +471,7 @@ export const episodeWriteTools: ToolDef[] = [
         cols.artwork_key = art.key;
         notes.push(...art.warnings);
       }
-      if (args.transcript_vtt) cols.transcript_key = await importTranscript(ctx, args.transcript_vtt, slug);
+      if (args.transcript_vtt) Object.assign(cols, await importTranscript(ctx, args.transcript_vtt, slug));
       await saveEpisode(ctx, ep, cols);
       if (audioUrl) {
         await guard(() => startFetchAudio(ctx.env, { episode_id: ep.id, url: audioUrl }, ctx.user.id));
@@ -534,40 +540,67 @@ export const episodeWriteTools: ToolDef[] = [
     },
   },
   {
+    name: 'create_transcript_upload',
+    description:
+      'Get a private link for uploading a WebVTT transcript file to an episode, replacing any transcript it has. Send the file ' +
+      'to upload_url with an HTTP PUT within 15 minutes, for example with the curl command returned. Use this rather than ' +
+      'update_episode for transcript files, so the text need not be typed out.',
+    properties: { episode: EPISODE_REF },
+    required: ['episode'],
+    access: 'edit',
+    destructive: true,
+    idempotent: true,
+    handler: async (args, ctx) => {
+      const ep = await resolveEpisode(ctx, args.episode);
+      // The address this request came to: the show's public website may not serve /api.
+      const link = await uploadUrl(ctx.env.SECRET_KEY, new URL(ctx.requestUrl).origin, ep.id, ctx.user.id);
+      return {
+        episode_id: ep.id,
+        title: ep.title,
+        replaces_transcript: !!ep.transcript_key,
+        upload_url: link.url,
+        method: 'PUT',
+        content_type: 'text/vtt',
+        expires_at: toIso(link.expires),
+        expires_in_seconds: UPLOAD_LINK_SECONDS,
+        curl: `curl --fail-with-body -T transcript.vtt -H 'Content-Type: text/vtt' '${link.url}'`,
+      };
+    },
+  },
+  {
     name: 'transcribe_episode',
     description:
-      'Start an AssemblyAI transcription of the episode audio (requires AssemblyAI to be configured in AI settings). ' +
+      'Start a transcription of the episode audio, with AssemblyAI or on the owner\'s own computer (whichever is set up in AI & transcription settings). ' +
       'Poll get_episode for transcript_job_status.',
     properties: {
       episode: EPISODE_REF,
       speakers: { type: 'array', items: { type: 'string' }, description: 'Speaker names in order of first appearance; sets the speaker count' },
+      provider: { type: 'string', enum: ['assemblyai', 'local'], description: 'Default: AssemblyAI when it is set up, otherwise local' },
     },
     required: ['episode'],
     access: 'edit',
     idempotent: false,
     openWorld: true,
-    // Mirrors POST /api/transcripts/:id/start (integrations/assemblyai/api.ts).
     handler: async (args, ctx) => {
-      if (!(await getAssemblyAiKey(ctx.env))) throw new ToolError('AssemblyAI is not configured. Add an API key in AI & transcription settings.');
       const ep = await resolveEpisode(ctx, args.episode);
-      if (!ep.audio_key) throw new ToolError('Episode has no audio file');
-      if (ep.transcript_job_id && ['queued', 'processing'].includes(ep.transcript_job_status)) {
-        const job = await first<{ status: string }>(ctx.db, 'SELECT status FROM jobs WHERE id = ?', ep.transcript_job_id);
-        if (job && (job.status === 'queued' || job.status === 'running')) throw new ToolError('A transcription is already in progress');
+      const names = cleanNames(args.speakers);
+      let started;
+      try {
+        // The address this request came to: the show's public website may not serve /api, which AssemblyAI calls back.
+        started = await startTranscription(ctx.env, ep, { provider: args.provider as Provider | undefined, speakers: names, origin: new URL(ctx.requestUrl).origin, userId: ctx.user.id });
+      } catch (err) {
+        if (err instanceof TranscriptionError) throw new ToolError(err.message);
+        throw err;
       }
-      const names = (Array.isArray(args.speakers) ? args.speakers : [])
-        .filter((s): s is string => typeof s === 'string')
-        .map((s) => s.replace(/[<>]/g, '').trim().slice(0, 80))
-        .filter(Boolean)
-        .slice(0, 10);
-      const origin = await ctx.origin();
-      const jobId = await startJob(ctx.env, 'transcribe', { episode_id: ep.id, speakers: names, origin }, { episodeId: ep.id, userId: ctx.user.id, message: 'Queued' });
-      await ctx.db.batch([
-        ctx.db.prepare(`INSERT OR IGNORE INTO transcriptions (job_id, episode_id, status, speakers) VALUES (?, ?, 'queued', ?)`).bind(jobId, ep.id, JSON.stringify(names)),
-        ctx.db.prepare(`UPDATE episodes SET transcript_job_id = ?, transcript_job_status = 'queued', updated_at = ? WHERE id = ?`).bind(jobId, nowIso(), ep.id),
-      ]);
-      await logEvent(ctx.db, 'transcripts', `Started transcription for “${ep.title}” over MCP`, { userId: ctx.user.id, data: { jobId, speakers: names } });
-      return { job_id: jobId, status: 'queued', speakers: names, message: 'Transcription started. Poll get_episode for transcript_job_status.' };
+      const { jobId, provider } = started;
+      await logEvent(ctx.db, 'transcripts', `Started transcription for “${ep.title}” with ${PROVIDER_LABEL[provider]} over MCP`, { userId: ctx.user.id, data: { jobId, provider, speakers: names } });
+      return {
+        job_id: jobId,
+        status: 'queued',
+        provider,
+        speakers: names,
+        message: provider === 'local' ? "Queued. The owner's computer picks it up when its transcriber next runs." : 'Transcription started. Poll get_episode for transcript_job_status.',
+      };
     },
   },
 ];

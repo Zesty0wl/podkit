@@ -1,12 +1,14 @@
 /**
- * /api/transcripts: AssemblyAI transcription and transcript editing for episodes.
+ * /api/transcripts: transcription (AssemblyAI or your own computer) and transcript editing for episodes.
  *
  *   POST   /webhook/:jobId?sig=…        AssemblyAI callback (no session; HMAC-verified)
  *   GET    /audio/:jobId?exp=…&sig=…     the episode audio for AssemblyAI to fetch (no session; HMAC-verified, expiring)
+ *   PUT    /upload/:episodeId?user=…&exp=…&sig=…  a transcript file (no session; HMAC-verified, expiring)
+ *   /local/*                             the queue for your own computer (see local.ts)
  *   GET    /glossary                     editor     PUT /glossary (admin)
  *   POST   /glossary/apply               admin: re-apply corrections to all transcripts (job)
  *   GET    /:episodeId                   status, speakers, current job
- *   POST   /:episodeId/start             {speakers: ['Chris', 'Neil']} -> job
+ *   POST   /:episodeId/start             {speakers: ['Chris', 'Neil'], provider?: 'assemblyai' | 'local'} -> job
  *   POST   /:episodeId/cancel
  *   GET    /:episodeId/content           parsed transcript (cues, segments, speakers, raw)
  *   POST   /:episodeId/swap              {from: 'A', to: 'B'}
@@ -16,17 +18,31 @@
  */
 import { Hono } from 'hono';
 import type { AppEnv } from '../../types';
-import { requireRole } from '../../lib/auth';
+import { requireRole, roleAtLeast, type Role } from '../../lib/auth';
 import { all, first, run } from '../../lib/db';
 import { badRequest, conflict, jsonBody, notFound } from '../../lib/http';
 import { logEvent } from '../../lib/events';
 import { nowIso } from '../../lib/time';
 import { setSetting } from '../../lib/settings';
 import { getEpisode, mediaUrl, type Episode } from '../../lib/podcast';
-import { cancelJob, getJob, sendJobEvent, startJob } from '../../jobs/queue';
+import { getJob, sendJobEvent, startJob } from '../../jobs/queue';
 import { getAssemblyAiKey } from './client';
 import { getGlossary, GLOSSARY_KEY, normaliseGlossary } from './glossary';
-import { loadVtt, saveVtt, speakerInfoFromVtt, verifyAudioSignature, verifyWebhookSignature, VTT_CONTENT_TYPE, type SpeakerInfo } from './service';
+import { loadVtt, saveVtt, speakerInfoFromVtt, verifyAudioSignature, verifyUploadSignature, verifyWebhookSignature, VTT_CONTENT_TYPE, type SpeakerInfo } from './service';
+import {
+  cancelTranscription,
+  claimLocal,
+  cleanNames,
+  getLocalSettings,
+  localComplete,
+  localFail,
+  localProgress,
+  localStatus,
+  PROVIDER_LABEL,
+  setLocalSettings,
+  startTranscription,
+  TranscriptionError,
+} from './local';
 import { parseRange, resolveRange } from '../../media/range';
 import { isVtt, parseVtt, renameSpeakers, swapSpeakers } from './vtt';
 
@@ -71,6 +87,16 @@ export const transcriptAudioRoutes = new Hono<AppEnv>().on(['GET', 'HEAD'], '/:j
   return new Response(obj.body, { status: 200, headers: { ...base, 'content-length': String(size) } });
 });
 
+/** Transcript upload links (create_transcript_upload in MCP). Mount it ahead of the /api/* session + CSRF middleware (see index.ts). */
+export const transcriptUploadRoutes = new Hono<AppEnv>().put('/:episodeId{[0-9]+}', async (c) => {
+  const id = Number(c.req.param('episodeId'));
+  if (!(await verifyUploadSignature(c.env.SECRET_KEY, id, c.req.query()))) return c.json({ error: 'Invalid or expired link' }, 403);
+  // The person who asked for the link must still be allowed to edit episodes.
+  const user = await first<{ id: number; role: Role; is_active: number }>(c.env.DB, 'SELECT id, role, is_active FROM users WHERE id = ?', Number(c.req.query('user')));
+  if (!user?.is_active || !roleAtLeast(user.role, 'editor')) return c.json({ error: 'Invalid or expired link' }, 403);
+  return c.json(await storeUpload(c.env, await episodeOr404(c.env.DB, String(id)), await readUpload(c), user.id));
+});
+
 /** AssemblyAI webhook. Mount it ahead of the /api/* session + CSRF middleware (see index.ts). */
 export const transcriptWebhookRoutes = new Hono<AppEnv>().post('/:jobId', async (c) => {
   const jobId = c.req.param('jobId');
@@ -112,19 +138,37 @@ async function episodeOr404(db: D1Database, idParam: string): Promise<Episode> {
   return ep;
 }
 
-const ACTIVE = new Set(['queued', 'processing']);
+/** Replace an episode's transcript with an uploaded one. Speaker names come from the new file only. */
+async function storeUpload(env: Env, ep: Episode, text: string, userId: number | undefined) {
+  const info = speakerInfoFromVtt(text, {});
+  if (!info.utterance_count) badRequest('That transcript has no captions in it');
+  const key = await saveVtt(env, ep, text, info);
+  await logEvent(env.DB, 'transcripts', `Uploaded a transcript for "${ep.title}"`, { userId, data: { key, cues: info.utterance_count } });
+  return { ok: true, transcript_key: key, speakers: info, cue_count: info.utterance_count };
+}
+
+/** Run a transcription action, reporting its TranscriptionErrors as 400 or 409. */
+async function attempt<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof TranscriptionError) (err.conflict ? conflict : badRequest)(err.message);
+    throw err;
+  }
+}
 
 async function statusFor(env: Env, ep: Episode, requestUrl: string) {
   const job = ep.transcript_job_id ? await getJob(env.DB, ep.transcript_job_id) : null;
   const last = await first<Record<string, unknown>>(
     env.DB,
-    'SELECT job_id, status, speakers, speech_model, audio_seconds, word_count, error, submitted_at, completed_at, created_at FROM transcriptions WHERE episode_id = ? ORDER BY created_at DESC LIMIT 1',
+    'SELECT job_id, provider, status, speakers, speech_model, audio_seconds, word_count, error, submitted_at, completed_at, created_at FROM transcriptions WHERE episode_id = ? ORDER BY created_at DESC LIMIT 1',
     ep.id,
   );
   const origin = new URL(requestUrl).origin;
   return {
     episode_id: ep.id,
     configured: !!(await getAssemblyAiKey(env)),
+    local: (await getLocalSettings(env.DB)).enabled,
     has_audio: !!ep.audio_key,
     has_transcript: !!ep.transcript_key,
     transcript_key: ep.transcript_key,
@@ -160,6 +204,38 @@ async function readUpload(c: { req: { header: (n: string) => string | undefined;
 export const transcriptApi = new Hono<AppEnv>()
   .route('/webhook', transcriptWebhookRoutes)
 
+  // ---- Your own computer ----
+  .get('/local', requireRole('editor'), async (c) => c.json(await localStatus(c.env)))
+  .put('/local', requireRole('admin'), async (c) => {
+    const body = await jsonBody<{ enabled?: unknown; auto?: unknown }>(c.req);
+    const patch: { enabled?: boolean; auto?: boolean } = {};
+    if (typeof body.enabled === 'boolean') patch.enabled = body.enabled;
+    if (typeof body.auto === 'boolean') patch.auto = body.auto;
+    await setLocalSettings(c.env.DB, patch);
+    await logEvent(c.env.DB, 'transcripts', 'Changed the settings for transcribing on your own computer', { userId: c.var.user?.id, data: patch });
+    return c.json(await localStatus(c.env));
+  })
+  .post('/local/claim', requireRole('editor'), async (c) => {
+    const { worker } = await jsonBody<{ worker?: unknown }>(c.req);
+    const name = (typeof worker === 'string' && worker.replace(/[<>]/g, '').trim().slice(0, 60)) || 'Your computer';
+    return c.json({ work: await claimLocal(c.env, { origin: new URL(c.req.url).origin, worker: name }) });
+  })
+  .post('/local/:jobId/progress', requireRole('editor'), async (c) => {
+    const b = await jsonBody<{ claim?: unknown; progress?: unknown; message?: unknown }>(c.req);
+    await attempt(() => localProgress(c.env, c.req.param('jobId'), String(b.claim ?? ''), Number(b.progress), String(b.message ?? '')));
+    return c.json({ ok: true });
+  })
+  .put('/local/:jobId/vtt', requireRole('editor'), async (c) => {
+    const text = await readUpload(c);
+    const model = (c.req.query('model') ?? '').replace(/[<>]/g, '').slice(0, 100);
+    return c.json({ ok: true, ...(await attempt(() => localComplete(c.env, c.req.param('jobId'), c.req.query('claim') ?? '', text, model))) });
+  })
+  .post('/local/:jobId/fail', requireRole('editor'), async (c) => {
+    const b = await jsonBody<{ claim?: unknown; error?: unknown }>(c.req);
+    await attempt(() => localFail(c.env, c.req.param('jobId'), String(b.claim ?? ''), String(b.error ?? '')));
+    return c.json({ ok: true });
+  })
+
   // ---- Glossary ----
   .get('/glossary', requireRole('editor'), async (c) => c.json(await getGlossary(c.env.DB)))
   .put('/glossary', requireRole('admin'), async (c) => {
@@ -185,34 +261,18 @@ export const transcriptApi = new Hono<AppEnv>()
   })
   .post('/:episodeId{[0-9]+}/start', requireRole('editor'), async (c) => {
     const ep = await episodeOr404(c.env.DB, c.req.param('episodeId'));
-    if (!(await getAssemblyAiKey(c.env))) badRequest('AssemblyAI is not configured. Add an API key in AI & transcription settings.');
-    if (!ep.audio_key) badRequest('Episode has no audio file');
-    if (ep.transcript_job_id && ACTIVE.has(ep.transcript_job_status)) {
-      const job = await getJob(c.env.DB, ep.transcript_job_id);
-      if (job && (job.status === 'queued' || job.status === 'running')) conflict('Transcription already in progress');
-    }
-    const body = await jsonBody<{ speakers?: unknown }>(c.req);
-    const names = (Array.isArray(body.speakers) ? body.speakers : [])
-      .filter((s): s is string => typeof s === 'string')
-      .map((s) => s.replace(/[<>]/g, '').trim().slice(0, 80))
-      .filter(Boolean)
-      .slice(0, 10);
-    const origin = new URL(c.req.url).origin;
-    const jobId = await startJob(c.env, 'transcribe', { episode_id: ep.id, speakers: names, origin }, { episodeId: ep.id, userId: c.var.user?.id, message: 'Queued' });
-    await c.env.DB.batch([
-      c.env.DB.prepare(`INSERT OR IGNORE INTO transcriptions (job_id, episode_id, status, speakers) VALUES (?, ?, 'queued', ?)`).bind(jobId, ep.id, JSON.stringify(names)),
-      c.env.DB.prepare(`UPDATE episodes SET transcript_job_id = ?, transcript_job_status = 'queued', updated_at = ? WHERE id = ?`).bind(jobId, nowIso(), ep.id),
-    ]);
-    await logEvent(c.env.DB, 'transcripts', `Started transcription for "${ep.title}"`, { userId: c.var.user?.id, data: { jobId, speakers: names } });
-    return c.json({ job_id: jobId, status: 'queued', speakers: names }, 202);
+    const body = await jsonBody<{ speakers?: unknown; provider?: unknown }>(c.req);
+    if (body.provider !== undefined && body.provider !== 'assemblyai' && body.provider !== 'local') badRequest('provider must be assemblyai or local');
+    const names = cleanNames(body.speakers);
+    const { jobId, provider } = await attempt(() =>
+      startTranscription(c.env, ep, { provider: body.provider as 'assemblyai' | 'local' | undefined, speakers: names, origin: new URL(c.req.url).origin, userId: c.var.user?.id }),
+    );
+    await logEvent(c.env.DB, 'transcripts', `Started transcription for "${ep.title}" with ${PROVIDER_LABEL[provider]}`, { userId: c.var.user?.id, data: { jobId, provider, speakers: names } });
+    return c.json({ job_id: jobId, status: 'queued', provider, speakers: names }, 202);
   })
   .post('/:episodeId{[0-9]+}/cancel', requireRole('editor'), async (c) => {
     const ep = await episodeOr404(c.env.DB, c.req.param('episodeId'));
-    if (ep.transcript_job_id) {
-      await cancelJob(c.env, ep.transcript_job_id);
-      await run(c.env.DB, `UPDATE transcriptions SET status = 'cancelled', completed_at = ? WHERE job_id = ? AND status IN ('queued', 'processing')`, nowIso(), ep.transcript_job_id);
-    }
-    await run(c.env.DB, `UPDATE episodes SET transcript_job_id = NULL, transcript_job_status = '', updated_at = ? WHERE id = ?`, nowIso(), ep.id);
+    await cancelTranscription(c.env, ep);
     await logEvent(c.env.DB, 'transcripts', `Cancelled transcription for "${ep.title}"`, { userId: c.var.user?.id, data: { jobId: ep.transcript_job_id } });
     return c.json({ ok: true, message: 'Transcription cancelled' });
   })
@@ -270,11 +330,7 @@ export const transcriptApi = new Hono<AppEnv>()
   })
   .put('/:episodeId{[0-9]+}/vtt', requireRole('editor'), async (c) => {
     const ep = await episodeOr404(c.env.DB, c.req.param('episodeId'));
-    const text = await readUpload(c);
-    const info = speakerInfoFromVtt(text, {});
-    const key = await saveVtt(c.env, ep, text, info);
-    await logEvent(c.env.DB, 'transcripts', `Uploaded a transcript for "${ep.title}"`, { userId: c.var.user?.id, data: { key, cues: info.utterance_count } });
-    return c.json({ ok: true, transcript_key: key, speakers: info, cue_count: info.utterance_count });
+    return c.json(await storeUpload(c.env, ep, await readUpload(c), c.var.user?.id));
   })
   .delete('/:episodeId{[0-9]+}/vtt', requireRole('editor'), async (c) => {
     const ep = await episodeOr404(c.env.DB, c.req.param('episodeId'));

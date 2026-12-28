@@ -4,6 +4,7 @@ import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Input, InputArea } from '@cloudflare/kumo/components/input';
 import { Select } from '@cloudflare/kumo/components/select';
+import { Switch } from '@cloudflare/kumo/components/switch';
 import { SensitiveInput } from '@cloudflare/kumo/components/sensitive-input';
 import { Tabs } from '@cloudflare/kumo/components/tabs';
 import { PlusIcon, TrashIcon } from '../../components/icons';
@@ -12,7 +13,7 @@ import { useApi, useJob } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { ErrorState, Loading, PageHeader } from '../../components/ui';
-import { GroupActions, SettingsGroup, SettingsPage, SettingsRow, StatusDot, TestResult } from '../integrations/settings-ui';
+import { GroupActions, SettingsGroup, SettingsPage, SettingsRow, StatusDot, TestResult, When } from '../integrations/settings-ui';
 import { errorMessage, JobProgress } from './common';
 
 type ProviderId = 'anthropic' | 'openai';
@@ -268,6 +269,82 @@ function GlossaryEditor() {
   );
 }
 
+interface LocalStatus {
+  enabled: boolean;
+  auto: boolean;
+  seen: { at?: string; worker?: string };
+  waiting: number;
+  running: number;
+}
+
+/** Transcribing on the owner's own computer: on/off, automatic queueing, and whether that computer is asking for work. */
+function LocalTranscription() {
+  const { data, error, setData, reload } = useApi<LocalStatus>('/api/transcripts/local');
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  if (error) return <ErrorState error={error} retry={reload} />;
+  if (!data) return null;
+  const save = async (patch: Partial<Pick<LocalStatus, 'enabled' | 'auto'>>) => {
+    setSaving(true);
+    setFailed(null);
+    try {
+      setData(await api.put<LocalStatus>('/api/transcripts/local', patch));
+    } catch (e) {
+      setFailed(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const recent = !!data.seen.at && Date.now() - Date.parse(data.seen.at) < 3600_000;
+  return (
+    <SettingsGroup
+      title="Your own computer"
+      description="Transcribe episodes on a computer you own, with no charge per episode. It collects the audio, names the voices it knows and sends the transcript back."
+      footer={
+        <span>
+          Setting up the transcriber is explained in{' '}
+          <a className="underline" href="https://github.com/Zesty0wl/podkit/tree/main/tools/transcriber" target="_blank" rel="noreferrer">
+            tools/transcriber
+          </a>
+          .
+        </span>
+      }
+    >
+      <SettingsRow label="Use your own computer" help="Adds it as a choice on each episode’s transcript.">
+        <Switch checked={data.enabled} disabled={saving} onCheckedChange={(v: boolean) => void save({ enabled: v })} aria-label="Use your own computer" />
+      </SettingsRow>
+      {data.enabled && (
+        <>
+          <SettingsRow label="Transcribe automatically" help="Any episode with audio and no transcript, drafts included, newest first. Each is tried once.">
+            <Switch checked={data.auto} disabled={saving} onCheckedChange={(v: boolean) => void save({ auto: v })} aria-label="Transcribe automatically" />
+          </SettingsRow>
+          <SettingsRow label="Status">
+            <span className="flex items-center gap-2 text-sm text-kumo-default">
+              <StatusDot tone={recent ? 'on' : data.seen.at ? 'paused' : 'off'} />
+              <span>
+                {data.seen.at ? (
+                  <>
+                    {data.seen.worker} last checked in: <When iso={data.seen.at} />.
+                  </>
+                ) : (
+                  'No computer has checked in yet.'
+                )}{' '}
+                {data.running > 0 && `${data.running} in progress. `}
+                {data.waiting > 0 && `${data.waiting} waiting.`}
+              </span>
+            </span>
+          </SettingsRow>
+        </>
+      )}
+      {failed && (
+        <div className="px-5 py-4 sm:px-6">
+          <Banner variant="error" title="Couldn't save" description={failed} />
+        </div>
+      )}
+    </SettingsGroup>
+  );
+}
+
 export default function AiSettings() {
   const { data, error, loading, reload, setData } = useApi<SettingsResponse>('/api/zen/settings');
   const [provider, setProvider] = useState<ProviderId>('anthropic');
@@ -435,7 +512,7 @@ export default function AiSettings() {
         </GroupActions>
       </SettingsGroup>
 
-      <SettingsGroup title="Transcription" description="AssemblyAI turns episode audio into transcripts.">
+      <SettingsGroup title="AssemblyAI transcription" description="AssemblyAI turns episode audio into transcripts.">
         <KeyRow
           field="assemblyai_api_key"
           state={s.assemblyai_api_key}
@@ -457,6 +534,8 @@ export default function AiSettings() {
           </Button>
         </GroupActions>
       </SettingsGroup>
+
+      <LocalTranscription />
 
       <GlossaryEditor />
     </SettingsPage>

@@ -1,4 +1,4 @@
-/** Transcript tools for one episode, embedded in the episode editor (AssemblyAI jobs, speaker names, VTT upload/edit). */
+/** Transcript tools for one episode, embedded in the episode editor (AssemblyAI or own-computer jobs, speaker names, VTT upload/edit). */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
@@ -19,9 +19,14 @@ export interface TranscriptPanelProps {
   onChange?: () => void;
 }
 
+type Provider = 'assemblyai' | 'local';
+
 interface Status {
   episode_id: number;
+  /** AssemblyAI has a key. */
   configured: boolean;
+  /** Transcribing on the owner's computer is turned on. */
+  local: boolean;
   has_audio: boolean;
   has_transcript: boolean;
   transcript_key: string | null;
@@ -30,7 +35,7 @@ interface Status {
   job_id: string | null;
   job: { id: string; status: string; progress: number; message: string; error: string | null } | null;
   speakers: { detected?: string[]; names?: string[]; mapping?: Record<string, string>; utterance_count?: number; speech_model?: string };
-  last: { status: string; error: string; speech_model: string; word_count: number; completed_at: string | null; created_at: string; speakers: string[] } | null;
+  last: { provider: Provider; status: string; error: string; speech_model: string; word_count: number; completed_at: string | null; created_at: string; speakers: string[] } | null;
 }
 
 interface Content {
@@ -40,12 +45,14 @@ interface Content {
   cue_count: number;
 }
 
-function SpeakerNames({ names, setNames }: { names: string[]; setNames: (n: string[]) => void }) {
+function SpeakerNames({ names, setNames, provider }: { names: string[]; setNames: (n: string[]) => void; provider: Provider }) {
   return (
     <fieldset className="flex flex-col gap-3">
       <legend className="mb-1 text-base font-medium text-kumo-default">Speakers</legend>
       <p className="-mt-1 text-sm text-kumo-subtle">
-        Name them in the order they first speak. The number of names tells AssemblyAI how many voices to expect; leave them empty to let it decide.
+        {provider === 'local'
+          ? 'Optional. Your computer already names the voices it knows. If there’s a guest, name everyone who speaks.'
+          : 'Name them in the order they first speak. The number of names tells AssemblyAI how many voices to expect; leave them empty to let it decide.'}
       </p>
       <ul className="flex flex-col gap-2">
         {names.map((n, i) => (
@@ -168,6 +175,7 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [swap, setSwap] = useState<{ from: string; to: string }>({ from: 'A', to: 'B' });
   const [retranscribe, setRetranscribe] = useState(false);
+  const [chosen, setChosen] = useState<Provider | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [confirmEl, confirm] = useConfirm();
 
@@ -243,9 +251,13 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
     }
   };
 
+  const canTranscribe = !!data && (data.configured || data.local);
+  const provider: Provider = data?.configured && data.local ? (chosen ?? data.last?.provider ?? 'assemblyai') : data?.local ? 'local' : 'assemblyai';
+  const lastLocal = data?.last?.provider === 'local';
+
   const start = () =>
     act('start', async () => {
-      await api.post(`/api/transcripts/${episodeId}/start`, { speakers: names.map((n) => n.trim()).filter(Boolean) });
+      await api.post(`/api/transcripts/${episodeId}/start`, { provider, speakers: names.map((n) => n.trim()).filter(Boolean) });
       setRetranscribe(false);
     });
   const cancel = () => act('cancel', () => api.post(`/api/transcripts/${episodeId}/cancel`), 'Transcription cancelled');
@@ -291,9 +303,13 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
 
       {data && running && (
         <div className="flex flex-col gap-3 rounded-lg bg-kumo-recessed p-4">
-          <JobProgress job={job} label="Transcribing with AssemblyAI" startedAt={data.last ? Date.parse(data.last.created_at) : null} />
+          <JobProgress job={job} label={lastLocal ? 'Transcribing on your computer' : 'Transcribing with AssemblyAI'} startedAt={data.last ? Date.parse(data.last.created_at) : null} />
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-sm text-kumo-subtle">This usually takes a few minutes. You can leave this page.</p>
+            <p className="text-sm text-kumo-subtle">{!lastLocal
+                ? 'This usually takes a few minutes. You can leave this page.'
+                : (job?.status ?? data.job?.status) === 'queued'
+                  ? 'It starts when the transcriber on your computer next runs. You can leave this page.'
+                  : 'You can leave this page.'}</p>
             <Button variant="secondary-destructive" loading={busy === 'cancel'} onClick={() => void cancel()}>
               Cancel transcription
             </Button>
@@ -315,8 +331,9 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
           <div>
             <p className="text-base font-medium text-kumo-strong">New transcript: check who’s who</p>
             <p className="text-sm text-kumo-subtle">
-              AssemblyAI tells voices apart but can’t know names, so it guesses them from the order you gave. Read the first few turns below. If the names are
-              the wrong way round, swap them.
+              {lastLocal
+                ? 'Your computer names the voices it knows by their sound. Read the first few turns below. If the names are the wrong way round, swap them.'
+                : 'AssemblyAI tells voices apart but can’t know names, so it guesses them from the order you gave. Read the first few turns below. If the names are the wrong way round, swap them.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -353,7 +370,7 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
               <DropdownMenu.Content>
                 <DropdownMenu.Item onClick={() => downloadVtt(episodeId)}>Download VTT file</DropdownMenu.Item>
                 <DropdownMenu.Item onClick={() => fileRef.current?.click()}>Replace with a VTT file…</DropdownMenu.Item>
-                {data.configured && data.has_audio && !retranscribe && !running && (
+                {canTranscribe && data.has_audio && !retranscribe && !running && (
                   <DropdownMenu.Item onClick={() => setRetranscribe(true)}>Transcribe again…</DropdownMenu.Item>
                 )}
                 <DropdownMenu.Separator />
@@ -368,25 +385,34 @@ export default function TranscriptPanel({ episodeId, onChange }: TranscriptPanel
 
       {data && !running && (!data.has_transcript || retranscribe) && (
         <div className={`flex flex-col gap-4 ${data.has_transcript ? 'rounded-lg bg-kumo-recessed p-4' : ''}`}>
-          {!data.configured ? (
+          {!canTranscribe ? (
             <div className="flex flex-col gap-3">
               <p className="text-base text-kumo-default">No transcript yet.</p>
               <p className="text-sm text-kumo-subtle">
-                Upload a VTT file, or ask an admin to add an AssemblyAI key in AI and transcription settings to transcribe automatically.
+                Upload a VTT file, or ask an admin to set up AssemblyAI or your own computer in AI and transcription settings.
               </p>
             </div>
           ) : !data.has_audio ? (
             <p className="text-base text-kumo-subtle">Add the episode’s audio first, then transcribe it here, or upload a VTT file.</p>
           ) : (
             <>
-              <SpeakerNames names={names} setNames={setNames} />
+              {data.configured && data.local && (
+                <Select
+                  label="Transcribe with"
+                  className="w-full sm:w-72"
+                  value={provider}
+                  onValueChange={(v) => setChosen(v === 'local' ? 'local' : 'assemblyai')}
+                  items={{ assemblyai: 'AssemblyAI', local: 'Your own computer' }}
+                />
+              )}
+              <SpeakerNames names={names} setNames={setNames} provider={provider} />
               {data.has_transcript && <p className="text-sm text-kumo-subtle">The new transcript replaces the current one when it’s ready.</p>}
             </>
           )}
           <div className="flex flex-wrap items-center gap-2 border-t border-kumo-line pt-4">
-            {data.configured && data.has_audio && (
+            {canTranscribe && data.has_audio && (
               <Button variant="primary" loading={busy === 'start'} onClick={() => void start()}>
-                {data.has_transcript ? 'Transcribe again' : 'Transcribe with AssemblyAI'}
+                {data.has_transcript ? 'Transcribe again' : provider === 'local' ? 'Transcribe on your computer' : 'Transcribe with AssemblyAI'}
               </Button>
             )}
             {retranscribe ? (

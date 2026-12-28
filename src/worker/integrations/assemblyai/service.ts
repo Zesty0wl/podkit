@@ -140,3 +140,26 @@ export async function audioUrl(secret: string, origin: string | null | undefined
   const exp = Math.floor(now / 1000) + AUDIO_LINK_SECONDS;
   return `${o}/api/transcripts/audio/${encodeURIComponent(jobId)}?exp=${exp}&sig=${await audioSignature(secret, jobId, exp)}`;
 }
+
+// ---------------------------------------------------------------------------
+// Upload links: HMAC-SHA256(SECRET_KEY, "transcript-upload:<episodeId>:<userId>:<exp>"), base64url.
+// An MCP client gets one from create_transcript_upload and sends the file straight to it, so the
+// transcript never has to pass through the model. Tied to one episode and the user who asked.
+// ---------------------------------------------------------------------------
+
+export const UPLOAD_LINK_SECONDS = 15 * 60;
+
+async function uploadSignature(secret: string, episodeId: number, userId: number, exp: number): Promise<string> {
+  return hmac(secret, `transcript-upload:${episodeId}:${userId}:${exp}`);
+}
+
+export async function uploadUrl(secret: string, origin: string, episodeId: number, userId: number, now = Date.now()): Promise<{ url: string; expires: Date }> {
+  const exp = Math.floor(now / 1000) + UPLOAD_LINK_SECONDS;
+  return { url: `${origin}/api/transcripts/upload/${episodeId}?user=${userId}&exp=${exp}&sig=${await uploadSignature(secret, episodeId, userId, exp)}`, expires: new Date(exp * 1000) };
+}
+
+export async function verifyUploadSignature(secret: string, episodeId: number, q: { user?: string; exp?: string; sig?: string }, now = Date.now()): Promise<boolean> {
+  if (!q.sig || !/^\d{1,12}$/.test(q.user ?? '') || !/^\d{1,12}$/.test(q.exp ?? '')) return false;
+  if (Number(q.exp) * 1000 < now) return false;
+  return safeEqual(await uploadSignature(secret, episodeId, Number(q.user), Number(q.exp)), q.sig);
+}

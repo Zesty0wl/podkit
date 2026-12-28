@@ -28,7 +28,7 @@ export async function transcriptCron(env: Env, now: Date): Promise<void> {
     env.DB,
     `SELECT t.job_id, t.episode_id, t.provider_id, t.audio_seconds, t.submitted_at, t.last_checked_at, j.status AS job_status
        FROM transcriptions t LEFT JOIN jobs j ON j.id = t.job_id
-      WHERE t.status IN ('queued', 'processing') AND t.provider_id IS NOT NULL AND t.submitted_at IS NOT NULL
+      WHERE t.provider = 'assemblyai' AND t.status IN ('queued', 'processing') AND t.provider_id IS NOT NULL AND t.submitted_at IS NOT NULL
       ORDER BY t.submitted_at LIMIT 20`,
   );
   if (!rows.length) return;

@@ -8,6 +8,8 @@ To update a deployment, see "Updating an existing deployment" in the README. Cha
 
 ### Added
 
+- **Transcribe on your own Mac.** Under *AI & transcription*, turn on *Your own computer* to have episodes transcribed by a Mac you own, with no charge per episode. PodKit keeps the queue and the Mac collects work from it, so nothing on your network is opened up. It names the voices it knows from sample clips, skips long stretches of music, and holds back a transcript with gaps or repeated lines. *Transcribe automatically* queues any episode that has audio and no transcript. AssemblyAI still works, and you can choose per episode when both are set up. Setup: `tools/transcriber/README.md`. (2026-12-28)
+- **Transcript upload links in MCP.** `create_transcript_upload` returns a private link, valid for 15 minutes and for one episode, that takes a WebVTT file by HTTP PUT. An AI assistant can now send a transcript file without typing it all out. (2026-12-28)
 - **Sign in with Google, Apple or an emailed code. Needs migration 0008.** Admins choose which are on under *Users*, and can turn passwords off once they have signed in another way. Only people on the Users page can sign in. Everyone can connect accounts and see and sign out their devices on their *Account* page, and invites are emailed when email is on. All of it is off until you set it up. Started by [Chris Baldwin](https://github.com/chrisbaldwinmusic), who contributed Google sign-in. (2026-12-28)
 - **A way back in.** `/admin/recover` lets whoever has the deployment's `SECRET_KEY` turn passwords back on and choose a new one. (2026-12-28)
 - **Public download counts and episode stats (off by default).** Turn on *Download counts and stats* under *Website > Sections* to show each episode's downloads in the episode list and on the featured episode. The count opens a simple public page for that episode, for example for advertisers: downloads over time, growth against a typical episode, listening sources, podcast apps, devices, countries a short summary of the show, and a *Work with us* button for sponsors. The button emails the address in the feed unless *Sponsorship contact* sets another address or a web page. It uses the admin console's own queries, shares only totals, and caches them for up to 10 minutes. The page is linked only from the count, is hidden from search engines and the sitemap, and is a 404 while the setting is off. If YouTube is connected its views are included, and the YouTube privacy page says so while the setting is on; check that this suits your agreement with YouTube. (2026-12-23)
@@ -15,11 +17,14 @@ To update a deployment, see "Updating an existing deployment" in the README. Cha
 
 ### Changed
 
+- **Riffology Vault album art is now off unless you ask for it.** It suits few shows, so its page, menu item, artwork picker and API only exist on deployments with `"vars": { "RIFFOLOGY_VAULT": "true" }` in their Wrangler config. Add that before updating if you use it; a saved key is kept either way. (2026-12-28)
 - **Changing your email address** now needs a recent sign-in and, when PodKit can send email, a code from the new address. API tokens can no longer change an account's name, email or password. When an admin changes someone's email, that person is signed out and their connected accounts are removed. (2026-12-28)
 - **YouTube privacy page.** While *Download counts and stats* is on, `/yt-privacy` says that view totals are published, what they include and who can see them. With the setting off, the wording is unchanged. (2026-12-23)
 
 ### Fixed
 
+- **Speaker names after replacing a transcript over MCP.** `update_episode` kept the last transcript's speaker names, which could put them on the wrong people. They now come from the new file. (2026-12-28)
+- **Transcribing over MCP when the website is on another address.** `transcribe_episode` gave AssemblyAI links on the show's public website, which failed if that address isn't served by PodKit. It now uses the address the request came to. (2026-12-28)
 - **Website settings.** A long description no longer squashes the switch beside it. (2026-12-23)
 
 ### Changed

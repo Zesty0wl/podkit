@@ -37,7 +37,7 @@ Cloudflare's network.
 - **Optional integrations:**
   - **AI insights ("Zen")**: performance reports and episode recommendations from your stats, plus
     AI-written show notes. Works with Anthropic or OpenAI keys.
-  - **Transcription** with AssemblyAI: speaker labels, a glossary, and VTT output.
+  - **Transcription** with AssemblyAI, or free on your own Mac: speaker labels, a glossary, and VTT output.
   - **Social publishing** to Bluesky, X, Threads, Facebook and Instagram through an Omnipost
     instance (a self-hosted social publishing service), with a back-catalogue autopilot.
   - **Podcast Index** registration, with update pings when episodes go live.
@@ -207,13 +207,13 @@ runbook:
 | Integration | Where to set it up | What you need |
 |---|---|---|
 | AI insights and show notes | *AI & transcription* | An Anthropic or OpenAI API key |
-| Transcription | *AI & transcription* | An AssemblyAI API key |
+| Transcription with AssemblyAI | *AI & transcription* | An AssemblyAI API key |
+| Transcription on your own Mac | *AI & transcription* | A Mac with Apple silicon and oMLX: see [tools/transcriber](tools/transcriber/README.md) |
 | Social media | *Social media* | An Omnipost instance and API token |
 | YouTube views | *YouTube* | A Google Cloud OAuth client with the YouTube Data and Analytics APIs enabled. Use the redirect URI shown on the page. |
 | Sign-in with email, Apple or Google | *Users* | See [Signing in](#signing-in). |
 | Podcast Index | *Podcast Index* | A free API key from podcastindex.org |
 | MCP server | *MCP server* | Nothing; create a token there |
-| Riffology Vault album art | `/admin/vault` (listed in the sidebar once a key is saved) | A Vault API key |
 
 API keys are encrypted at rest with your `SECRET_KEY`, and the console never shows them in full again.
 
