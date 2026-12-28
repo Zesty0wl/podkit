@@ -5,6 +5,7 @@ import { first } from '../../lib/db';
 import { getPodcast, thumbKey } from '../../lib/podcast';
 import { mediaPath } from './episodes';
 import { getAiSettings, isProviderId } from '../../integrations/ai';
+import { signInMethods, type Methods } from '../../sign-in/settings';
 import { getVaultSettings } from '../../integrations/vault/client';
 
 export const APP_VERSION = '1.0.0-alpha.1';
@@ -13,6 +14,8 @@ export interface SessionInfo {
   user: { id: number; username: string; email: string; role: 'admin' | 'editor' | 'report' } | null;
   podcast: { title: string; artwork_url: string | null; public_url: string; setup_completed: boolean } | null;
   needs_setup: boolean;
+  /** The ways to sign in that are set up. */
+  sign_in: Methods;
   version: string;
   /** Optional integrations that are set up, so the console can hide what can't work (signed in only). */
   features: { ai: boolean; vault: boolean } | null;
@@ -54,6 +57,7 @@ export async function sessionInfo(c: Context<AppEnv>, user = c.var.user): Promis
     user: user ? { id: user.id, username: user.username, email: user.email, role: user.role } : null,
     podcast,
     needs_setup: needs,
+    sign_in: await signInMethods(c.env),
     version: APP_VERSION,
     features: user ? await features(c.env.DB) : null,
   };

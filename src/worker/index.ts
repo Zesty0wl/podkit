@@ -15,6 +15,7 @@ import { siteRoutes } from './site/routes';
 import { apiRoutes } from './api';
 import { mcpRoutes } from './mcp/routes';
 import { oauthRoutes } from './integrations/youtube/oauth';
+import { signInRoutes } from './sign-in/routes';
 import { runScheduled } from './jobs/cron';
 import { transcriptAudioRoutes, transcriptWebhookRoutes } from './integrations/assemblyai/api';
 import { adminShell } from './lib/admin-shell';
@@ -27,7 +28,9 @@ app.onError((err, c) => {
   if (err instanceof HTTPException) {
     const status = err.status;
     if (c.req.path.startsWith('/api/') || c.req.path === '/mcp') {
-      return c.json({ error: err.message || 'Error' }, status);
+      // A machine-readable reason, for errors the console handles itself.
+      const code = (err.cause as { code?: string } | undefined)?.code;
+      return c.json({ error: err.message || 'Error', ...(code ? { code } : {}) }, status);
     }
     return err.getResponse();
   }
@@ -56,6 +59,7 @@ app.route('/api', apiRoutes);
 app.route('/', mcpRoutes);
 // Kept at its Docker-era path so existing Google OAuth clients keep working.
 app.route('/', oauthRoutes);
+app.route('/', signInRoutes);
 
 // Admin console (single-page app). Client-side routes all load the same shell (lib/admin-shell.ts).
 app.get('/admin', adminShell);

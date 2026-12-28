@@ -4,17 +4,18 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from '../types';
-import { createSession, destroySession, requireRole, revokeUserSessions } from '../lib/auth';
+import { createSession, destroySession, requireRecent, requireRole, requireSession, revokeUserSessions, sessionId } from '../lib/auth';
 import { hashPassword, safeEqual, sha256Hex, verifyPassword } from '../lib/crypto';
 import { first, run } from '../lib/db';
 import { logEvent } from '../lib/events';
 import { badRequest, clientIp, conflict, jsonBody, notFound } from '../lib/http';
 import { nowIso } from '../lib/time';
+import { signInMethods } from '../sign-in/settings';
 import { needsFirstAdmin, sessionInfo } from './core/session';
 import { cleanLine } from './core/text';
 
 export const MIN_PASSWORD = 10;
-const WINDOW_MIN = 15;
+export const WINDOW_MIN = 15;
 const MAX_PER_IDENT = 10;
 const MAX_PER_IP = 50;
 /** Failures for one account from any number of IPs before it is locked for WINDOW_MIN minutes. */
@@ -41,7 +42,7 @@ export function checkEmail(v: unknown): string {
 
 type UserRow = { id: number; username: string; email: string; role: 'admin' | 'editor' | 'report'; is_active: number; password_hash: string | null };
 
-async function tooManyAttempts(db: D1Database, ip: string, ident: string): Promise<boolean> {
+export async function tooManyAttempts(db: D1Database, ip: string, ident: string): Promise<boolean> {
   const since = new Date(Date.now() - WINDOW_MIN * 60_000).toISOString();
   const r = await first<{ mine: number; all_ip: number }>(
     db,
@@ -52,6 +53,13 @@ async function tooManyAttempts(db: D1Database, ip: string, ident: string): Promi
     since,
   );
   return (r?.mine ?? 0) >= MAX_PER_IDENT || (r?.all_ip ?? 0) >= MAX_PER_IP;
+}
+
+export const recordFailure = (db: D1Database, ip: string, ident: string) =>
+  run(db, 'INSERT INTO login_attempts (ip, ident, ts) VALUES (?, ?, ?)', ip, ident, new Date().toISOString());
+
+async function requirePasswordsOn(env: Env): Promise<void> {
+  if (!(await signInMethods(env)).password) throw new HTTPException(403, { message: 'Password sign-in is turned off' });
 }
 
 /** Recent failures for an account (by every name it can sign in with), from any IP. */
@@ -67,7 +75,7 @@ async function accountFailures(db: D1Database, idents: string[]): Promise<number
 }
 
 /** Constant-time check of the deployment's SECRET_KEY, which proves the caller deployed this Worker. */
-function isDeploymentSecret(env: Env, given: unknown): boolean {
+export function isDeploymentSecret(env: Env, given: unknown): boolean {
   const secret = env.SECRET_KEY;
   return typeof given === 'string' && !!given && !!secret && safeEqual(given.trim(), secret);
 }
@@ -85,6 +93,7 @@ export const authApi = new Hono<AppEnv>()
     if (!ident || !password) badRequest('Enter your email and password');
     const ip = clientIp(c.req.raw) || 'unknown';
     const db = c.env.DB;
+    await requirePasswordsOn(c.env);
     // Keep the table small: drop attempts older than a day.
     c.executionCtx.waitUntil(run(db, `DELETE FROM login_attempts WHERE ts < ?`, new Date(Date.now() - 86400_000).toISOString()));
     if (await tooManyAttempts(db, ip, ident)) {
@@ -107,7 +116,7 @@ export const authApi = new Hono<AppEnv>()
       ? await verifyPassword(password, user.password_hash)
       : (await verifyPassword(password, 'pbkdf2-sha256$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='), false);
     if (!user || !ok) {
-      await run(db, 'INSERT INTO login_attempts (ip, ident, ts) VALUES (?, ?, ?)', ip, ident, new Date().toISOString());
+      await recordFailure(db, ip, ident);
       await logEvent(db, 'auth', 'Failed sign-in', { level: 'warn', data: { ident, ip } });
       if (user && failures + 1 === MAX_PER_ACCOUNT) {
         await logEvent(db, 'auth', `Sign-ins for ${user.username} locked for ${WINDOW_MIN} minutes after ${MAX_PER_ACCOUNT} failures`, { level: 'warn', userId: user.id });
@@ -116,7 +125,7 @@ export const authApi = new Hono<AppEnv>()
     }
     if (!user.is_active) throw new HTTPException(403, { message: 'This account has been deactivated. Ask an admin to restore it.' });
     await run(db, `DELETE FROM login_attempts WHERE ident IN (${idents.map(() => '?').join(', ')}) OR (ip = ? AND ident = ?)`, ...idents, ip, ident);
-    await createSession(c, user.id);
+    await createSession(c, user.id, 'password');
     await logEvent(db, 'auth', `${user.username} signed in`, { userId: user.id });
     return c.json(await sessionInfo(c, { id: user.id, username: user.username, email: user.email, role: user.role }));
   })
@@ -137,7 +146,7 @@ export const authApi = new Hono<AppEnv>()
       throw new HTTPException(429, { message: `Too many attempts. Try again in ${WINDOW_MIN} minutes.` });
     }
     if (!isDeploymentSecret(c.env, body.secret_key)) {
-      await run(c.env.DB, 'INSERT INTO login_attempts (ip, ident, ts) VALUES (?, ?, ?)', ip, '(setup)', new Date().toISOString());
+      await recordFailure(c.env.DB, ip, '(setup)');
       await logEvent(c.env.DB, 'auth', 'First-run setup refused: wrong secret key', { level: 'warn', data: { ip } });
       throw new HTTPException(403, { message: 'That isn’t this deployment’s SECRET_KEY' });
     }
@@ -156,7 +165,7 @@ export const authApi = new Hono<AppEnv>()
       hash,
     );
     if (!r) conflict('PodKit already has an admin. Sign in instead.');
-    await createSession(c, r!.id);
+    await createSession(c, r!.id, 'password');
     await logEvent(c.env.DB, 'auth', `First admin ${username} created`, { userId: r!.id });
     return c.json(await sessionInfo(c, { id: r!.id, username, email, role: 'admin' }));
   })
@@ -178,6 +187,7 @@ export const authApi = new Hono<AppEnv>()
   .post('/password/:token', async (c) => {
     const body = await jsonBody<{ password?: string }>(c.req);
     const password = checkPassword(body.password);
+    await requirePasswordsOn(c.env);
     const hash = await sha256Hex(c.req.param('token'));
     const row = await first<{ user_id: number; purpose: string }>(
       c.env.DB,
@@ -193,53 +203,51 @@ export const authApi = new Hono<AppEnv>()
     await run(c.env.DB, 'UPDATE users SET password_hash = ? WHERE id = ?', await hashPassword(password), user!.id);
     await run(c.env.DB, 'DELETE FROM user_tokens WHERE user_id = ? AND token_hash != ?', user!.id, hash);
     await revokeUserSessions(c.env.DB, user!.id);
-    await createSession(c, user!.id);
+    await createSession(c, user!.id, 'password');
     await logEvent(c.env.DB, 'auth', `${user!.username} set a password (${row!.purpose} link)`, { userId: user!.id });
     return c.json(await sessionInfo(c, { id: user!.id, username: user!.username, email: user!.email, role: user!.role }));
   })
 
-  // Signed-in user: change own password (signs out other devices).
-  .post('/password', requireRole('report'), async (c) => {
-    if (c.var.authMethod !== 'session') badRequest('Sign in with a password to change it');
+  // Signed-in user: change own password (signs out other devices), or choose a first one.
+  .post('/password', requireRole('report'), requireSession('Change your password'), async (c) => {
     const body = await jsonBody<{ current_password?: string; new_password?: string }>(c.req);
+    await requirePasswordsOn(c.env);
     const me = c.var.user!;
+    const ip = clientIp(c.req.raw) || 'unknown';
+    const ident = me.email.toLowerCase();
     const row = await first<{ password_hash: string | null }>(c.env.DB, 'SELECT password_hash FROM users WHERE id = ?', me.id);
-    if (!(await verifyPassword(String(body.current_password ?? ''), row?.password_hash ?? null))) {
-      badRequest('Your current password is incorrect');
+    if (!row?.password_hash) await requireRecent(c);
+    else {
+      if (await tooManyAttempts(c.env.DB, ip, ident)) throw new HTTPException(429, { message: `Too many attempts. Try again in ${WINDOW_MIN} minutes.` });
+      if (!(await verifyPassword(String(body.current_password ?? ''), row.password_hash))) {
+        await recordFailure(c.env.DB, ip, ident);
+        badRequest('Your current password is incorrect');
+      }
     }
     const next = checkPassword(body.new_password);
     await run(c.env.DB, 'UPDATE users SET password_hash = ? WHERE id = ?', await hashPassword(next), me.id);
     await revokeUserSessions(c.env.DB, me.id);
-    await createSession(c, me.id);
-    await logEvent(c.env.DB, 'auth', `${me.username} changed their password`, { userId: me.id });
+    await createSession(c, me.id, 'password');
+    await logEvent(c.env.DB, 'auth', `${me.username} ${row?.password_hash ? 'changed their' : 'chose a'} password`, { userId: me.id });
     return c.json({ ok: true });
   })
 
-  // Signed-in user: update own display name and email.
-  .patch('/profile', requireRole('report'), async (c) => {
+  // Signed-in user: update own display name. Email addresses are a way to sign in, so changing one has
+  // its own checks (sign-in/account-api.ts).
+  .patch('/profile', requireRole('report'), requireSession('Change your profile'), async (c) => {
     const body = await jsonBody<{ username?: string; email?: string }>(c.req);
     const me = c.var.user!;
+    if (body.email !== undefined && checkEmail(body.email) !== me.email.toLowerCase()) badRequest('Change your email address separately, on your Account page');
     const username = body.username === undefined ? me.username : checkUsername(cleanLine(body.username, 60));
-    const email = body.email === undefined ? me.email : checkEmail(body.email);
-    // A name equal to someone's email (or the reverse) would make sign-in ambiguous.
-    const clash = await first<{ id: number }>(
-      c.env.DB,
-      'SELECT id FROM users WHERE id != ? AND (username = ? COLLATE NOCASE OR email = ? OR email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE)',
-      me.id,
-      username,
-      email,
-      username,
-      email,
-    );
-    if (clash) conflict('Another account already uses that name or email');
-    await run(c.env.DB, 'UPDATE users SET username = ?, email = ? WHERE id = ?', username, email, me.id);
-    return c.json(await sessionInfo(c, { ...me, username, email }));
+    // A name equal to someone's email would make sign-in ambiguous.
+    const clash = await first<{ id: number }>(c.env.DB, 'SELECT id FROM users WHERE id != ? AND (username = ? COLLATE NOCASE OR email = ?)', me.id, username, username);
+    if (clash) conflict('Another account already uses that name');
+    await run(c.env.DB, 'UPDATE users SET username = ? WHERE id = ?', username, me.id);
+    return c.json(await sessionInfo(c, { ...me, username }));
   })
 
   // Signed-in user: sign out every other browser.
-  .post('/sessions/revoke-others', requireRole('report'), async (c) => {
-    const me = c.var.user!;
-    await revokeUserSessions(c.env.DB, me.id);
-    await createSession(c, me.id);
+  .post('/sessions/revoke-others', requireRole('report'), requireSession('Sign out other devices'), async (c) => {
+    await run(c.env.DB, 'DELETE FROM sessions WHERE user_id = ? AND id != ?', c.var.user!.id, (await sessionId(c)) ?? '');
     return c.json({ ok: true });
   });

@@ -14,6 +14,8 @@ import { zenApi } from '../integrations/zen/api';
 import { transcriptApi } from '../integrations/assemblyai/api';
 import { socialApi } from '../integrations/social/api';
 import { youtubeApi } from '../integrations/youtube/api';
+import { signInSettingsApi } from '../sign-in/settings-api';
+import { accountApi } from '../sign-in/account-api';
 import { podcastIndexApi } from '../integrations/podcastindex/api';
 import { vaultApi } from '../integrations/vault/api';
 import { mcpAdminApi } from '../mcp/admin-api';
@@ -21,6 +23,8 @@ import { importApi } from './import';
 
 export const apiRoutes = new Hono<AppEnv>()
   .route('/auth', authApi) //               /api/auth/*        login, logout, me, setup, password links
+  .route('/auth', accountApi) //            /api/auth/*        emailed codes, connected accounts, sessions, recovery
+  .route('/sign-in', signInSettingsApi) //  /api/sign-in/*     which sign-in methods are on
   .route('/episodes', episodesApi) //       /api/episodes/*
   .route('/podcast', podcastApi) //         /api/podcast/*     show settings, distribution, website/theme
   .route('/users', usersApi) //             /api/users/*

@@ -11,11 +11,13 @@ import { KebabHorizontalIcon, XIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
 import { Link } from '../../lib/router';
-import type { Role } from '../../lib/session';
+import { useSession, type Methods, type Role } from '../../lib/session';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { formatDateTime, relativeTime } from '../../components/format';
 import { notify } from '../../components/toast';
 import { ErrorState, Loading, PageHeader } from '../../components/ui';
+import { SignInSettings } from './SignInSettings';
+import { PROVIDER_NAME, type Provider } from './sign-in-ui';
 import { SettingsPage } from './settings-ui';
 
 interface UserRow {
@@ -27,6 +29,7 @@ interface UserRow {
   last_login_at: string | null;
   created_at: string;
   has_password: boolean;
+  providers: Provider[];
   pending_link: { purpose: 'invite' | 'reset'; expires_at: string } | null;
 }
 
@@ -34,6 +37,8 @@ interface LinkInfo {
   url: string;
   purpose: 'invite' | 'reset';
   expires_at: string;
+  /** PodKit sent it to them. */
+  emailed: boolean;
 }
 
 const ROLES: { value: Role; label: string; help: string }[] = [
@@ -44,11 +49,16 @@ const ROLES: { value: Role; label: string; help: string }[] = [
 const ROLE_LABEL = Object.fromEntries(ROLES.map((r) => [r.value, r.label])) as Record<Role, string>;
 
 /** Signed-in status that needs attention; nothing for an ordinary active account. */
-function statusOf(u: UserRow): { label: string; variant: 'warning' | 'neutral' } | null {
+function statusOf(u: UserRow, on: Methods): { label: string; variant: 'warning' | 'neutral' } | null {
   if (!u.is_active) return { label: 'Deactivated', variant: 'neutral' };
-  if (!u.has_password) return { label: u.pending_link ? 'Invited' : 'No password', variant: 'warning' };
-  if (u.pending_link) return { label: 'Reset link sent', variant: 'neutral' };
+  if (u.pending_link) return u.last_login_at ? { label: 'New link sent', variant: 'neutral' } : { label: 'Invited', variant: 'warning' };
+  if (!on.email && !(on.password && u.has_password) && !u.providers.some((p) => on[p])) return { label: 'Can’t sign in yet', variant: 'warning' };
   return null;
+}
+
+/** "Google, password": the ways this person can sign in now, besides emailed codes. */
+function waysIn(u: UserRow, on: Methods): string {
+  return [...u.providers.filter((p) => on[p]).map((p) => PROVIDER_NAME[p]), ...(on.password && u.has_password ? ['Password'] : [])].join(', ');
 }
 
 function initials(name: string): string {
@@ -97,9 +107,9 @@ function LinkDialog({ link, name, onClose }: { link: LinkInfo | null; name: stri
   return (
     <Dialog.Root open={!!link} onOpenChange={(o: boolean) => !o && onClose()}>
       <Dialog size="lg" className="p-6">
-        <DialogHeader title={link?.purpose === 'invite' ? `Invite link for ${name}` : `Password reset link for ${name}`} />
+        <DialogHeader title={link?.purpose === 'invite' ? `Invite link for ${name}` : `Sign-in link for ${name}`} />
         <Dialog.Description className="mb-4 text-base text-kumo-default">
-          PodKit doesn't send email. Copy this link and send it to {name} yourself.
+          {link?.emailed ? `PodKit has emailed this link to ${name}. You can copy it too, in case it doesn’t arrive.` : `Copy this link and send it to ${name} yourself.`}
         </Dialog.Description>
         {link && <ClipboardText size="base" text={link.url} />}
         <p className="mt-3 text-sm text-kumo-subtle">
@@ -107,7 +117,7 @@ function LinkDialog({ link, name, onClose }: { link: LinkInfo | null; name: stri
           {link?.purpose === 'reset' && (
             <>
               {' '}
-              A new password signs {name} out everywhere, but their API tokens keep working: revoke them on the{' '}
+              Using it signs {name} out everywhere, but their API tokens keep working: revoke them on the{' '}
               <Link href="/admin/mcp" className="text-kumo-link hover:underline">
                 MCP page
               </Link>{' '}
@@ -126,6 +136,9 @@ function LinkDialog({ link, name, onClose }: { link: LinkInfo | null; name: stri
 function UserDialog({ user, open, onClose, onSaved }: { user: UserRow | null; open: boolean; onClose: () => void; onSaved: (u: UserRow, link: LinkInfo | null) => void }) {
   const [f, setF] = useState({ username: user?.username ?? '', email: user?.email ?? '', role: (user?.role ?? 'editor') as Role, password: '' });
   const [withPassword, setWithPassword] = useState(false);
+  const { session } = useSession();
+  const passwords = session.sign_in.password;
+  const self = user?.id === session.user?.id;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async (e: FormEvent) => {
@@ -161,24 +174,29 @@ function UserDialog({ user, open, onClose, onSaved }: { user: UserRow | null; op
           {error && <Banner variant="error" description={error} />}
           <div className="grid gap-4 sm:grid-cols-2">
             <Input label="Name" autoComplete="off" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} />
-            <Input label="Email" type="email" autoComplete="off" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+            <Input label="Email" type="email" autoComplete="off" value={f.email} disabled={self} onChange={(e) => setF({ ...f, email: e.target.value })} />
           </div>
+          {self ? (
+            <p className="-mt-2 text-sm text-kumo-subtle">Change your own email and password on your Account page.</p>
+          ) : (
+            user && f.email.trim().toLowerCase() !== user.email.toLowerCase() && <p className="-mt-2 text-sm text-kumo-subtle">A new email signs them out and disconnects their Google and Apple accounts.</p>
+          )}
           <RolePicker value={f.role} onChange={(role) => setF({ ...f, role })} />
-          {user ? (
+          {!passwords || self ? null : user ? (
             <Input
               label="New password"
               type="password"
               autoComplete="new-password"
               value={f.password}
               onChange={(e) => setF({ ...f, password: e.target.value })}
-              description="Leave empty to keep the current one; a reset link is usually better. A new password signs them out everywhere."
+              description="Leave empty to keep the current one; a new link is usually better. A new password signs them out everywhere."
             />
           ) : (
             <div className="flex flex-col gap-3 rounded-lg bg-kumo-recessed p-4">
               <div className="flex items-center justify-between gap-4">
                 <label htmlFor="user-set-password" className="min-w-0">
                   <span className="block text-base text-kumo-strong">Set a password now</span>
-                  <span className="block text-sm text-kumo-subtle">Otherwise you get an invite link to send them.</span>
+                  <span className="block text-sm text-kumo-subtle">Otherwise they get an invite link and choose how they sign in.</span>
                 </label>
                 <Switch id="user-set-password" checked={withPassword} onCheckedChange={(v: boolean) => setWithPassword(v)} aria-label="Set a password now" />
               </div>
@@ -202,7 +220,7 @@ function UserDialog({ user, open, onClose, onSaved }: { user: UserRow | null; op
               loading={busy}
               disabled={!f.username.trim() || !f.email.trim() || (!user && withPassword && f.password.length < 10)}
             >
-              {user ? 'Save' : withPassword ? 'Add user' : 'Add and get invite link'}
+              {user ? 'Save' : withPassword ? 'Add user' : 'Add and invite'}
             </Button>
           </div>
         </form>
@@ -216,6 +234,8 @@ export default function Users() {
   const [editing, setEditing] = useState<UserRow | 'new' | null>(null);
   const [link, setLink] = useState<{ link: LinkInfo; name: string } | null>(null);
   const [confirmEl, confirm] = useConfirm();
+  const { session } = useSession();
+  const on = session.sign_in;
 
   if (error) return <ErrorState error={error} retry={reload} />;
   if (!data) return loading ? <Loading /> : null;
@@ -281,7 +301,7 @@ export default function Users() {
       header={
         <PageHeader
           title="Users"
-          description="People who can sign in to this console. PodKit doesn't send email, so you share invite links yourself."
+          description={on.email ? 'People who can sign in to this console. PodKit emails their invites.' : 'People who can sign in to this console. You share invite links yourself.'}
           actions={
             <Button variant="primary" onClick={() => setEditing('new')}>
               Add user
@@ -294,7 +314,8 @@ export default function Users() {
       <ul className="divide-y divide-kumo-line rounded-xl bg-kumo-base ring ring-kumo-line">
         {users.map((u) => {
           const me = u.id === data.me;
-          const status = statusOf(u);
+          const status = statusOf(u, on);
+          const ways = waysIn(u, on);
           return (
             <li key={u.id} className="group relative flex items-center gap-4 px-5 py-4 transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-kumo-tint sm:px-6">
               <span
@@ -315,7 +336,10 @@ export default function Users() {
                   {me && <span className="text-sm text-kumo-subtle">You</span>}
                   {status && <Badge variant={status.variant}>{status.label}</Badge>}
                 </div>
-                <span className="truncate text-sm text-kumo-subtle">{u.email}</span>
+                <span className="truncate text-sm text-kumo-subtle">
+                  {u.email}
+                  {ways && ` · ${ways}`}
+                </span>
               </div>
               <div className={`hidden shrink-0 flex-col items-end gap-0.5 text-right sm:flex ${u.is_active ? '' : 'opacity-60'}`}>
                 <span className="text-sm text-kumo-default">{ROLE_LABEL[u.role]}</span>
@@ -331,7 +355,7 @@ export default function Users() {
                   <DropdownMenu.Content align="end">
                     <DropdownMenu.Item onClick={() => setEditing(u)}>Edit…</DropdownMenu.Item>
                     {!me && u.is_active && (
-                      <DropdownMenu.Item onClick={() => newLink(u)}>{u.has_password ? 'Create password reset link' : 'Create new invite link'}</DropdownMenu.Item>
+                      <DropdownMenu.Item onClick={() => newLink(u)}>{u.last_login_at ? 'Create sign-in link' : 'Create new invite link'}</DropdownMenu.Item>
                     )}
                     {!me && <DropdownMenu.Item onClick={() => signOutEverywhere(u)}>Sign out everywhere</DropdownMenu.Item>}
                     {!me && (
@@ -350,6 +374,7 @@ export default function Users() {
           );
         })}
       </ul>
+      <SignInSettings />
       {editing && (
         <UserDialog
           key={editing === 'new' ? 'new' : editing.id}

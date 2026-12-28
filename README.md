@@ -210,11 +210,40 @@ runbook:
 | Transcription | *AI & transcription* | An AssemblyAI API key |
 | Social media | *Social media* | An Omnipost instance and API token |
 | YouTube views | *YouTube* | A Google Cloud OAuth client with the YouTube Data and Analytics APIs enabled. Use the redirect URI shown on the page. |
+| Sign-in with email, Apple or Google | *Users* | See [Signing in](#signing-in). |
 | Podcast Index | *Podcast Index* | A free API key from podcastindex.org |
 | MCP server | *MCP server* | Nothing; create a token there |
 | Riffology Vault album art | `/admin/vault` (listed in the sidebar once a key is saved) | A Vault API key |
 
 API keys are encrypted at rest with your `SECRET_KEY`, and the console never shows them in full again.
+
+### Signing in
+
+PodKit starts with passwords. Under *Users*, an admin can also turn on emailed codes, Apple and Google, in
+any combination, and then turn passwords off. Whichever you choose, only people on the *Users* page can
+sign in: signing in never creates an account.
+
+- **Emailed codes** send a six-digit code and a link, which work once and last 15 minutes. PodKit then
+  emails invites too. Set up a domain for
+  [Cloudflare Email Sending](https://developers.cloudflare.com/email-service/get-started/send-emails/),
+  uncomment `send_email` in your Wrangler config and deploy, then enter the sender address under *Users*.
+  Emailing anyone needs the Workers Paid plan; on the free plan Cloudflare only delivers to addresses you
+  have verified in your account.
+- **Google** needs an OAuth client of type Web application, with the redirect URI shown on the page.
+- **Apple** needs a paid Apple Developer membership: a Services ID with Sign in with Apple turned on, the
+  domain and return URL shown on the page, and a key with Sign in with Apple turned on. It only works over
+  https.
+
+The first time someone uses Google or Apple, PodKit matches the email address, but only when Google or
+Apple runs that mailbox (Gmail, Google Workspace or iCloud). Everyone else, including people using Hide My
+Email, connects the account from their invite or their *Account* page. After that PodKit goes by the
+account itself, so later changes of email address don't matter.
+
+Suspending someone's Google or Apple account doesn't end a session that is already open. Deactivate them
+on the *Users* page to shut everything off straight away.
+
+**Locked out?** Open `/admin/recover` and enter the deployment's `SECRET_KEY` and an admin's email address.
+It turns passwords back on and lets you choose a new one.
 
 To connect an AI assistant to the MCP server:
 

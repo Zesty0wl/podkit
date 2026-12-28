@@ -25,6 +25,7 @@
     "@primer/octicons-react": "^19.42.0",
     "echarts": "^6.1.0",
     "hono": "4.13.19",
+    "jose": "^6.3.1",
     "marked": "^18.2.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
