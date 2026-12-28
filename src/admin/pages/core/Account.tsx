@@ -14,7 +14,7 @@ import { notify } from '../../components/toast';
 import { ErrorState, PageHeader } from '../../components/ui';
 import { useConfirmIdentity, type AccountInfo } from './ConfirmIdentity';
 import { GroupActions, RowValue, SettingsGroup, SettingsPage, SettingsRow, When } from './settings-ui';
-import { CodeForm, PROVIDERS, PROVIDER_NAME, problemText, startProvider, type Provider } from './sign-in-ui';
+import { CodeForm, PROVIDERS, PROVIDER_NAME, noAutofill, problemText, startProvider, typed, type Provider } from './sign-in-ui';
 
 const ROLE_LABEL = { admin: 'Admin', editor: 'Editor', report: 'Reports only' } as const;
 const METHOD_LABEL: Record<string, string> = { password: 'a password', google: 'Google', apple: 'Apple', email: 'an emailed code', link: 'a one-time link' };
@@ -184,7 +184,7 @@ export default function Account() {
         <form onSubmit={saveProfile}>
           <SettingsRow label="Name" help="Shown in the activity log." htmlFor="acct-name">
             <div className="flex w-full gap-2 sm:w-96">
-              <Input id="acct-name" className="min-w-0 flex-1" autoComplete="nickname" value={username} onChange={(e) => setUsername(e.target.value)} />
+              <Input id="acct-name" className="min-w-0 flex-1" {...noAutofill} value={username} onChange={typed(setUsername)} />
               <Button type="submit" variant="secondary" loading={busy === 'profile'} disabled={!username.trim() || username === me.username}>
                 Save
               </Button>
@@ -194,7 +194,7 @@ export default function Account() {
         <form onSubmit={changeEmail}>
           <SettingsRow label="Email" help={on.email ? 'Sign-in codes go here.' : 'You sign in with this.'} htmlFor="acct-email">
             <div className="flex w-full gap-2 sm:w-96">
-              <Input id="acct-email" className="min-w-0 flex-1" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <Input id="acct-email" className="min-w-0 flex-1" type="text" inputMode="email" {...noAutofill} value={email} onChange={typed(setEmail)} />
               <Button type="submit" variant="secondary" loading={busy === 'email'} disabled={!email.trim() || email.trim().toLowerCase() === me.email.toLowerCase()}>
                 Change
               </Button>

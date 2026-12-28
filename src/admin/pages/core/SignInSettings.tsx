@@ -3,13 +3,13 @@ import { useState, type ReactNode } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
 import { ClipboardText } from '@cloudflare/kumo/components/clipboard-text';
 import { Input, InputArea } from '@cloudflare/kumo/components/input';
-import { SensitiveInput } from '@cloudflare/kumo/components/sensitive-input';
 import { Switch } from '@cloudflare/kumo/components/switch';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
 import { notify } from '../../components/toast';
 import { ErrorState } from '../../components/ui';
+import { noAutofill, typed } from './sign-in-ui';
 import { GroupActions, SettingsGroup, SettingsRow } from './settings-ui';
 
 interface Settings {
@@ -67,9 +67,16 @@ function Actions({ dirty, onSave, label = 'Save changes', note }: { dirty: boole
   );
 }
 
+/** Applies an edit, and turns the method on when that completes its details for the first time. */
+function filled<T extends { enabled: boolean }>(f: T, edit: Partial<T>, firstTime: boolean, complete: (f: T) => boolean): T {
+  const next = { ...f, ...edit };
+  return firstTime && !complete(f) && complete(next) ? { ...next, enabled: true } : next;
+}
+
 function Email({ s, save }: { s: Settings['email']; save: Save }) {
   const { session } = useSession();
   const [f, setF] = useState({ enabled: s.enabled, from: s.from });
+  const fill = (v: Partial<typeof f>) => setF(filled(f, v, !s.from, (x) => !!x.from.trim()));
   const dirty = f.enabled !== s.enabled || f.from.trim() !== s.from;
   return (
     <SettingsGroup id="sign-in-email" title="Email sign-in" description="Sends a code and a link to anyone listed above when they ask to sign in. PodKit emails invites too.">
@@ -79,7 +86,7 @@ function Email({ s, save }: { s: Settings['email']; save: Save }) {
             <Switch id="si-email-on" checked={f.enabled} onCheckedChange={(v: boolean) => setF({ ...f, enabled: v })} aria-label="Emailed codes" />
           </SettingsRow>
           <SettingsRow label="Send from" htmlFor="si-email-from" field help="An address on a domain set up for Email Sending in your Cloudflare account.">
-            <Input id="si-email-from" type="email" autoComplete="off" placeholder="podcast@example.com" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />
+            <Input {...noAutofill} id="si-email-from" type="text" inputMode="email" placeholder="podcast@example.com" value={f.from} onChange={typed((v) => fill({ from: v }))} />
           </SettingsRow>
           <Actions
             dirty={dirty}
@@ -97,6 +104,7 @@ function Email({ s, save }: { s: Settings['email']; save: Save }) {
 
 function Google({ s, save }: { s: Settings['google']; save: Save }) {
   const [f, setF] = useState({ enabled: s.enabled, client_id: s.client_id, client_secret: '' });
+  const fill = (v: Partial<typeof f>) => setF(filled(f, v, !s.has_secret, (x) => !!(x.client_id.trim() && x.client_secret.trim())));
   const dirty = f.enabled !== s.enabled || f.client_id.trim() !== s.client_id || !!f.client_secret.trim();
   const keeps = s.has_secret && f.client_id.trim() === s.client_id;
   return (
@@ -112,16 +120,18 @@ function Google({ s, save }: { s: Settings['google']; save: Save }) {
         <ClipboardText text={s.redirect_uri} />
       </SettingsRow>
       <SettingsRow label="Client ID" htmlFor="si-google-id" field>
-        <Input id="si-google-id" autoComplete="off" placeholder="1234-abc.apps.googleusercontent.com" value={f.client_id} onChange={(e) => setF({ ...f, client_id: e.target.value })} />
+        <Input {...noAutofill} id="si-google-id" placeholder="1234-abc.apps.googleusercontent.com" value={f.client_id} onChange={typed((v) => fill({ client_id: v }))} />
       </SettingsRow>
       <SettingsRow label="Client secret" htmlFor="si-google-secret" field help={keeps ? 'Saved. Leave blank to keep it.' : 'Stored encrypted.'}>
-        <SensitiveInput
+        <Input
+          {...noAutofill}
           id="si-google-secret"
           aria-label="Google client secret"
-          autoComplete="new-password"
+          className="font-mono"
+          spellCheck={false}
           placeholder={keeps ? 'Saved' : 'GOCSPX-…'}
           value={f.client_secret}
-          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, client_secret: e.target.value })}
+          onChange={typed((v) => fill({ client_secret: v }))}
         />
       </SettingsRow>
       <Actions
@@ -136,6 +146,7 @@ function Google({ s, save }: { s: Settings['google']; save: Save }) {
 
 function Apple({ s, save }: { s: Settings['apple']; save: Save }) {
   const [f, setF] = useState({ enabled: s.enabled, services_id: s.services_id, team_id: s.team_id, key_id: s.key_id, private_key: '' });
+  const fill = (v: Partial<typeof f>) => setF(filled(f, v, !s.has_key, (x) => !!(x.services_id.trim() && x.team_id.trim() && x.key_id.trim() && x.private_key.trim())));
   const dirty = f.enabled !== s.enabled || f.services_id.trim() !== s.services_id || f.team_id.trim() !== s.team_id || f.key_id.trim() !== s.key_id || !!f.private_key.trim();
   const keeps = s.has_key && f.key_id.trim() === s.key_id;
   return (
@@ -154,24 +165,24 @@ function Apple({ s, save }: { s: Settings['apple']; save: Save }) {
         </div>
       </SettingsRow>
       <SettingsRow label="Services ID" htmlFor="si-apple-id" field>
-        <Input id="si-apple-id" autoComplete="off" placeholder="com.example.podcast.signin" value={f.services_id} onChange={(e) => setF({ ...f, services_id: e.target.value })} />
+        <Input {...noAutofill} id="si-apple-id" placeholder="com.example.podcast.signin" value={f.services_id} onChange={typed((v) => fill({ services_id: v }))} />
       </SettingsRow>
       <SettingsRow label="Team ID" htmlFor="si-apple-team" field>
-        <Input id="si-apple-team" autoComplete="off" placeholder="AB12CD34EF" value={f.team_id} onChange={(e) => setF({ ...f, team_id: e.target.value })} />
+        <Input {...noAutofill} id="si-apple-team" placeholder="AB12CD34EF" value={f.team_id} onChange={typed((v) => fill({ team_id: v }))} />
       </SettingsRow>
       <SettingsRow label="Key ID" htmlFor="si-apple-key-id" field help="From a key with Sign in with Apple turned on.">
-        <Input id="si-apple-key-id" autoComplete="off" placeholder="GH56IJ78KL" value={f.key_id} onChange={(e) => setF({ ...f, key_id: e.target.value })} />
+        <Input {...noAutofill} id="si-apple-key-id" placeholder="GH56IJ78KL" value={f.key_id} onChange={typed((v) => fill({ key_id: v }))} />
       </SettingsRow>
       <SettingsRow label="Private key" help={keeps ? 'Saved. Leave blank to keep it.' : 'Everything in the .p8 file Apple gave you. Stored encrypted.'} stacked>
         <InputArea
+          {...noAutofill}
           aria-label="Apple private key"
           className="w-full font-mono"
           rows={3}
-          autoComplete="off"
           spellCheck={false}
           placeholder={keeps ? 'Saved' : '-----BEGIN PRIVATE KEY-----'}
           value={f.private_key}
-          onValueChange={(v) => setF({ ...f, private_key: v })}
+          onChange={typed((v) => fill({ private_key: v }))}
         />
       </SettingsRow>
       <Actions

@@ -1,5 +1,5 @@
 /** Shared by the sign-in, invite and account pages: provider buttons, code entry and problem messages. */
-import { useState, type FormEvent } from 'react';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Input } from '@cloudflare/kumo/components/input';
 
@@ -109,3 +109,11 @@ export function CodeForm({ label, submitLabel, onCode, onRestart }: { label: str
     </form>
   );
 }
+
+// Password managers fill a saved login into settings boxes on load, whatever the autocomplete and ignore hints say.
+// `noAutofill` asks them not to. `typed` makes sure: it drops values a script put there, and React then restores the
+// box. Typing and pasting are trusted events, so they work as usual.
+export const noAutofill = { autoComplete: 'off', 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'data-bwignore': 'true', 'data-form-type': 'other' };
+export const typed = (set: (value: string) => void) => (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+  if (e.nativeEvent.isTrusted) set(e.target.value);
+};
