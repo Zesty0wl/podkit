@@ -16,23 +16,29 @@ const RANK: Record<Role, number> = { report: 1, editor: 2, admin: 3 };
 
 export const SESSION_COOKIE = 'pk_session';
 const SESSION_DAYS = 30;
+/** How long after proving who you are you can still change how you sign in. */
+const RECENT_MINUTES = 15;
+
+export type SignInMethod = 'password' | 'google' | 'apple' | 'email' | 'link';
 
 export function roleAtLeast(role: Role, needed: Role): boolean {
   return RANK[role] >= RANK[needed];
 }
 
-export async function createSession(c: Context<AppEnv>, userId: number): Promise<void> {
+export async function createSession(c: Context<AppEnv>, userId: number, method: SignInMethod): Promise<void> {
   const token = randomToken(32);
   const expires = new Date(Date.now() + SESSION_DAYS * 86400_000);
   await run(
     c.env.DB,
-    'INSERT INTO sessions (id, user_id, expires_at, last_seen_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?)',
+    'INSERT INTO sessions (id, user_id, expires_at, last_seen_at, ip, user_agent, method, auth_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     await sha256Hex(token),
     userId,
     toIso(expires),
     nowIso(),
     clientIp(c.req.raw),
     c.req.header('User-Agent') ?? '',
+    method,
+    nowIso(),
   );
   await run(c.env.DB, 'UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), userId);
   setCookie(c, SESSION_COOKIE, token, {
@@ -53,6 +59,32 @@ export async function destroySession(c: Context<AppEnv>): Promise<void> {
 /** Revoke every session (and optionally API tokens) for a user, e.g. after a password change. */
 export async function revokeUserSessions(db: D1Database, userId: number): Promise<void> {
   await run(db, 'DELETE FROM sessions WHERE user_id = ?', userId);
+}
+
+/** The database ID of this browser's session. */
+export async function sessionId(c: Context<AppEnv>): Promise<string | null> {
+  const token = c.var.authMethod === 'session' ? getCookie(c, SESSION_COOKIE) : undefined;
+  return token ? sha256Hex(token) : null;
+}
+
+/** Whether this browser's owner proved who they are in the last few minutes. */
+export async function recentlyConfirmed(c: Context<AppEnv>): Promise<boolean> {
+  const id = await sessionId(c);
+  if (!id) return false;
+  const row = await first<{ at: string }>(c.env.DB, 'SELECT COALESCE(auth_at, created_at) AS at FROM sessions WHERE id = ?', id);
+  return !!row && Date.parse(row.at) > Date.now() - RECENT_MINUTES * 60_000;
+}
+
+/** Changing how someone signs in needs more than an open session, which may be on a borrowed or stolen browser. */
+export async function requireRecent(c: Context<AppEnv>): Promise<void> {
+  if (!(await recentlyConfirmed(c))) {
+    throw new HTTPException(403, { message: 'Confirm it’s you first', cause: { code: 'confirm_identity' } });
+  }
+}
+
+export async function markConfirmed(c: Context<AppEnv>): Promise<void> {
+  const id = await sessionId(c);
+  if (id) await run(c.env.DB, 'UPDATE sessions SET auth_at = ? WHERE id = ?', nowIso(), id);
 }
 
 type UserRow = SessionUser & { is_active: number };

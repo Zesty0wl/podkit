@@ -31,6 +31,7 @@ async function housekeeping(env: Env): Promise<void> {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
     env.DB.prepare('DELETE FROM user_tokens WHERE expires_at < ?').bind(now),
+    env.DB.prepare(`DELETE FROM login_codes WHERE created_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day')`),
     env.DB.prepare(`DELETE FROM events WHERE ts < strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 days')`),
     env.DB.prepare(`DELETE FROM jobs WHERE updated_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-30 days') AND status IN ('done','error','cancelled')`),
   ]);

@@ -1,21 +1,22 @@
 /**
  * /api/users (admin): accounts, roles, deactivation, and one-time invite / reset links.
- * There is no email sending: the admin copies the link and passes it on.
+ * Links are emailed when email sign-in is on; the admin can always copy them too.
  */
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../types';
 import { requireRole, requireSession, revokeUserSessions, type Role } from '../lib/auth';
-import { hashPassword, randomToken, sha256Hex } from '../lib/crypto';
+import { hashPassword } from '../lib/crypto';
 import { all, first, run } from '../lib/db';
 import { logEvent } from '../lib/events';
 import { badRequest, conflict, jsonBody, notFound } from '../lib/http';
-import { nowIso, toIso } from '../lib/time';
+import { nowIso } from '../lib/time';
+import { sendMail } from '../sign-in/email';
+import { signInMethods } from '../sign-in/settings';
 import { checkEmail, checkPassword, checkUsername } from './auth';
+import { createLink } from './core/links';
 import { cleanLine } from './core/text';
 
 const ROLES: Role[] = ['admin', 'editor', 'report'];
-const INVITE_DAYS = 7;
-const RESET_HOURS = 24;
 
 interface UserRow {
   id: number;
@@ -26,6 +27,7 @@ interface UserRow {
   last_login_at: string | null;
   created_at: string;
   has_password: number;
+  providers: string | null;
   link_purpose: string | null;
   link_expires_at: string | null;
 }
@@ -33,6 +35,7 @@ interface UserRow {
 const LIST_SQL = `
   SELECT u.id, u.username, u.email, u.role, u.is_active, u.last_login_at, u.created_at,
          (u.password_hash IS NOT NULL) AS has_password,
+         (SELECT group_concat(provider) FROM user_identities i WHERE i.user_id = u.id) AS providers,
          (SELECT purpose FROM user_tokens t WHERE t.user_id = u.id AND t.used_at IS NULL AND t.expires_at > ?
             ORDER BY t.created_at DESC LIMIT 1) AS link_purpose,
          (SELECT expires_at FROM user_tokens t WHERE t.user_id = u.id AND t.used_at IS NULL AND t.expires_at > ?
@@ -49,6 +52,7 @@ function shape(r: UserRow) {
     last_login_at: r.last_login_at,
     created_at: r.created_at,
     has_password: !!r.has_password,
+    providers: r.providers ? r.providers.split(',').sort().reverse() : [],
     pending_link: r.link_purpose ? { purpose: r.link_purpose, expires_at: r.link_expires_at } : null,
   };
 }
@@ -65,20 +69,23 @@ async function activeAdmins(db: D1Database, exceptId?: number): Promise<number> 
   return r?.n ?? 0;
 }
 
-/** Create a one-time link; earlier unused links for the user stop working. */
-async function createLink(c: { env: Env; req: { url: string } }, userId: number, purpose: 'invite' | 'reset') {
-  const token = randomToken(32);
-  const expires = new Date(Date.now() + (purpose === 'invite' ? INVITE_DAYS * 86400_000 : RESET_HOURS * 3600_000));
-  await run(c.env.DB, 'DELETE FROM user_tokens WHERE user_id = ? AND used_at IS NULL', userId);
-  await run(
-    c.env.DB,
-    'INSERT INTO user_tokens (token_hash, user_id, purpose, expires_at) VALUES (?, ?, ?, ?)',
-    await sha256Hex(token),
-    userId,
-    purpose,
-    toIso(expires),
+/** Create a one-time link and email it if we can. */
+async function sendLink(c: Context<AppEnv>, user: { id: number; username: string; email: string }, purpose: 'invite' | 'reset') {
+  const link = await createLink(c, user.id, purpose);
+  const by = c.var.user!.username;
+  const emailed = await sendMail(
+    c.env,
+    user.email,
+    purpose === 'invite'
+      ? { subject: `${by} invited you to PodKit`, lines: [`Hello ${user.username}. Use this link to set up how you sign in. It works once and lasts 7 days.`], button: { label: 'Accept the invite', url: link.url } }
+      : { subject: 'Your PodKit sign-in link', lines: [`${by} made this link so you can get back in and choose how you sign in. It works once and lasts 24 hours.`, 'If you weren’t expecting it, ignore this email.'], button: { label: 'Get back in', url: link.url } },
   );
-  return { url: `${new URL(c.req.url).origin}/admin/password/${token}`, purpose, expires_at: toIso(expires) };
+  return { ...link, emailed };
+}
+
+async function checkNewPassword(env: Env, v: unknown): Promise<string> {
+  if (!(await signInMethods(env)).password) badRequest('Password sign-in is turned off');
+  return checkPassword(v);
 }
 
 function role(v: unknown): Role {
@@ -105,7 +112,7 @@ export const usersApi = new Hono<AppEnv>()
     const name = username(body.username);
     const email = checkEmail(body.email);
     const r = role(body.role ?? 'report');
-    const password = body.password ? checkPassword(body.password) : null;
+    const password = body.password ? await checkNewPassword(c.env, body.password) : null;
     const clash = await first<{ id: number }>(
       c.env.DB,
       'SELECT id FROM users WHERE username = ? COLLATE NOCASE OR email = ? OR email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE',
@@ -124,7 +131,7 @@ export const usersApi = new Hono<AppEnv>()
       r,
       c.var.user!.id,
     );
-    const link = password ? null : await createLink(c, row!.id, 'invite');
+    const link = password ? null : await sendLink(c, { id: row!.id, username: name, email }, 'invite');
     await logEvent(c.env.DB, 'users', `${c.var.user!.username} created ${r} account ${name}`, { userId: c.var.user!.id });
     return c.json({ user: shape(await getUser(c.env.DB, row!.id)), link }, 201);
   })
@@ -140,7 +147,10 @@ export const usersApi = new Hono<AppEnv>()
       role: body.role === undefined ? target.role : role(body.role),
       is_active: body.is_active === undefined ? !!target.is_active : !!body.is_active,
     };
+    const newEmail = next.email !== target.email.toLowerCase();
+    const newPassword = body.password ? await checkNewPassword(c.env, body.password) : null;
     if (id === me.id) {
+      if (newEmail) badRequest('Change your own email on the Account page');
       if (body.password) badRequest('Change your own password on the Account page');
       if (next.role !== 'admin') badRequest('You cannot remove your own admin role');
       if (!next.is_active) badRequest('You cannot deactivate your own account');
@@ -167,13 +177,18 @@ export const usersApi = new Hono<AppEnv>()
       next.is_active ? 1 : 0,
       id,
     );
-    if (!next.is_active || next.role !== target.role) await revokeUserSessions(c.env.DB, id);
+    // The account may be moving to someone else: whoever used the old address must not keep a way in.
+    if (newEmail) {
+      await run(c.env.DB, 'DELETE FROM user_identities WHERE user_id = ?', id);
+      await run(c.env.DB, 'DELETE FROM user_tokens WHERE user_id = ? AND used_at IS NULL', id);
+    }
+    if (newEmail || !next.is_active || next.role !== target.role) await revokeUserSessions(c.env.DB, id);
     if (!next.is_active) await run(c.env.DB, 'UPDATE api_tokens SET revoked = 1 WHERE user_id = ?', id);
-    if (body.password) {
-      await run(c.env.DB, 'UPDATE users SET password_hash = ? WHERE id = ?', await hashPassword(checkPassword(body.password)), id);
+    if (newPassword) {
+      await run(c.env.DB, 'UPDATE users SET password_hash = ? WHERE id = ?', await hashPassword(newPassword), id);
       await revokeUserSessions(c.env.DB, id);
     }
-    await logEvent(c.env.DB, 'users', `${me.username} updated ${next.username}`, { userId: me.id, data: { role: next.role, active: next.is_active } });
+    await logEvent(c.env.DB, 'users', `${me.username} updated ${next.username}`, { userId: me.id, data: { role: next.role, active: next.is_active, ...(newEmail ? { from: target.email, to: next.email } : {}) } });
     return c.json({ user: shape(await getUser(c.env.DB, id)) });
   })
 
@@ -195,7 +210,7 @@ export const usersApi = new Hono<AppEnv>()
     const id = Number(c.req.param('id'));
     const target = await getUser(c.env.DB, id);
     if (!target.is_active) badRequest('Reactivate this account first');
-    const link = await createLink(c, id, target.has_password ? 'reset' : 'invite');
+    const link = await sendLink(c, target, target.last_login_at ? 'reset' : 'invite');
     await logEvent(c.env.DB, 'users', `${c.var.user!.username} created a ${link.purpose} link for ${target.username}`, { userId: c.var.user!.id });
     return c.json({ link, user: shape(await getUser(c.env.DB, id)) });
   })

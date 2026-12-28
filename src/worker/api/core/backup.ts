@@ -15,7 +15,7 @@ import { streamToR2 } from './r2-stream';
 
 export const BACKUP_PREFIX = 'backups/';
 /** Tables that are session state or transient and are never backed up or restored. */
-const SKIP = new Set(['sessions', 'user_tokens', 'uploads', 'upload_parts', 'login_attempts', 'jobs', 'd1_migrations', 'agent_lists']);
+const SKIP = new Set(['sessions', 'user_tokens', 'uploads', 'upload_parts', 'login_attempts', 'login_codes', 'jobs', 'd1_migrations', 'agent_lists']);
 const PAGE = 1000;
 const CHUNK_BYTES = 800_000;
 
@@ -190,7 +190,10 @@ async function openSnapshot(env: Env, key: string) {
   return { tables: header.tables as string[], iter };
 }
 
-/** True if the snapshot has an active admin who can sign in (read before anything is deleted). */
+/**
+ * True if the snapshot has an active admin (read before anything is deleted). One without a password can
+ * still sign in with Google, Apple or email, or get back in with the SECRET_KEY.
+ */
 async function snapshotHasAdmin(env: Env, key: string): Promise<boolean> {
   const { iter } = await openSnapshot(env, key);
   try {
@@ -203,7 +206,7 @@ async function snapshotHasAdmin(env: Env, key: string): Promise<boolean> {
       }
       if (rec.end) break;
       const r = rec.r;
-      if (rec.t === 'users' && r && r.role === 'admin' && Number(r.is_active ?? 1) !== 0 && r.password_hash) return true;
+      if (rec.t === 'users' && r && r.role === 'admin' && Number(r.is_active ?? 1) !== 0 && r.email) return true;
     }
     return false;
   } finally {
@@ -224,7 +227,7 @@ export async function restoreBackup(env: Env, key: string): Promise<Record<strin
   // The snapshot replaces the users table: refuse one that would leave nobody able to sign in.
   if (tables.includes('users') && !(await snapshotHasAdmin(env, key))) {
     await iter.return(undefined);
-    throw new RestoreError('This backup has no active admin account with a password, so restoring it would lock everyone out');
+    throw new RestoreError('This backup has no active admin account, so restoring it would lock everyone out');
   }
   const cols = new Map<string, string[]>();
   for (const t of tables) cols.set(t, await columnsOf(db, t));

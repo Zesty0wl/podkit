@@ -28,7 +28,8 @@ R2, Workflows, Images and Cron. One deployment hosts one show.
 | `src/worker/stats/` | User-agent classification, app and bot lists (daily refresh), download counting rules, stats queries, `/api/stats` |
 | `src/worker/site/` | Public website (server-rendered Hono JSX), embed player, oEmbed, theme presets |
 | `src/worker/api/` | Admin JSON API: auth, episodes, podcast settings, users, uploads, jobs, activity, backup |
-| `src/worker/integrations/` | `zen` (AI), `assemblyai`, `social` (Omnipost), `youtube`, `podcastindex`, `vault`, `google-sign-in` (console sign-in, OpenID Connect) |
+| `src/worker/integrations/` | `zen` (AI), `assemblyai`, `social` (Omnipost), `youtube`, `podcastindex`, `vault` |
+| `src/worker/sign-in/` | Google, Apple and emailed codes: provider round trips, connected accounts, account and settings APIs, account emails |
 | `src/worker/mcp/` | MCP server (`/mcp`, Streamable HTTP, JSON responses) and token admin API |
 | `src/worker/jobs/` | `JobWorkflow` (one Workflow class, handler per job type), `startJob`, cron dispatch |
 | `src/admin/` | Admin console: React 19 + Kumo + Tailwind 4, tiny router, lazy pages per feature |
@@ -49,6 +50,11 @@ R2, Workflows, Images and Cron. One deployment hosts one show.
   send `redactSecrets()` output to the browser, never plaintext.
 - **Auth**: `loadUser` sets `c.var.user`; guard routes with `requireRole('report'|'editor'|'admin')`.
   Cookie writes are CSRF-checked by `sameOrigin`. API tokens (`pk_…`) use `Authorization: Bearer`.
+- **Sign-in**: `createSession(c, userId, method)` is the only way in. Anything that changes how someone
+  signs in (email, connected accounts, a first password) needs `requireSession` and `requireRecent`, which
+  answers 403 with `code: "confirm_identity"`; the console then asks for proof and retries
+  (`useConfirmIdentity`). Find users by `user_identities.subject`; an email address only matches the first
+  time, and only when the provider runs that mailbox (`Profile.hosted`).
 - **Background work**: anything that may outlive a request (AI calls, transcription, downloads,
   imports, publishing) is a job: `startJob(env, type, params)` creates a `jobs` row and a Workflow
   instance; the handler in `jobs/registry.ts` wraps side effects in `step.do()`. The UI polls

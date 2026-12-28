@@ -21,6 +21,8 @@
   "r2_buckets": [
     { "binding": "MEDIA", "bucket_name": "podkit-media" }
   ],
+  // For emailed sign-in codes and invites. Set up a domain for Cloudflare Email Sending first (see the README).
+  // "send_email": [{ "name": "EMAIL" }],
   "images": { "binding": "IMAGES" },
 
   // Long-running background work: transcription, AI reports, imports, audio fetches, social publishing.

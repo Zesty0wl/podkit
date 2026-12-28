@@ -38,7 +38,7 @@ import {
 import { NAV, ROUTES, type RouteDef } from './routes';
 import { api } from './lib/api';
 import { matchPath, navigate, RouterProvider, useLocation } from './lib/router';
-import { can, SessionContext, type SessionInfo } from './lib/session';
+import { can, SessionContext, type SessionInfo, NO_METHODS } from './lib/session';
 import { AppLink } from './components/AppLink';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { toasts } from './components/toast';
@@ -76,7 +76,7 @@ function findRoute(pathname: string): { route: RouteDef; params: Record<string, 
   return matches[0] ?? null;
 }
 
-const PUBLIC_PATHS = ['/admin/login', '/admin/setup', '/admin/password/'];
+const PUBLIC_PATHS = ['/admin/login', '/admin/setup', '/admin/password/', '/admin/email-link', '/admin/recover'];
 
 export function App() {
   const loc = useLocation();
@@ -163,7 +163,7 @@ export function App() {
   }
 
   return (
-    <SessionContext.Provider value={{ session: session ?? { user: null, podcast: null, needs_setup: false, google_sign_in: false, version: '', features: null }, refresh }}>
+    <SessionContext.Provider value={{ session: session ?? { user: null, podcast: null, needs_setup: false, sign_in: NO_METHODS, version: '', features: null }, refresh }}>
       <LinkProvider component={AppLink}>
         <Toasty toastManager={toasts}>{body}</Toasty>
       </LinkProvider>
