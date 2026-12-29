@@ -14,6 +14,8 @@ export default defineConfig(async () => {
         },
       }),
     ],
+    // The package's ES module wrapper reads a default export that the test runner doesn't provide.
+    resolve: { alias: { obscenity: resolve(import.meta.dirname, 'node_modules/obscenity/dist/index.js') } },
     test: {
       include: ['test/**/*.test.ts'],
       setupFiles: ['./test/setup.ts'],

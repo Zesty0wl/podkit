@@ -12,6 +12,7 @@ import { NonRetryableError } from 'cloudflare:workflows';
 import type { JobHandler, JobContext } from '../../jobs/types';
 import { all, run } from '../../lib/db';
 import { logEvent } from '../../lib/events';
+import { markIfExplicit } from '../../lib/explicit';
 import { nowIso } from '../../lib/time';
 import { getEpisode as getEpisodeRow } from '../../lib/podcast';
 import { AiError } from '../ai/types';
@@ -165,6 +166,7 @@ async function transcribe(ctx: JobContext) {
       }
       const info: SpeakerInfo = { detected, names, mapping, utterance_count: t.utterances?.length ?? 0, speech_model: stats.speech_model };
       const keyName = await saveVtt(env, { ...ep, transcript_key: ep.transcript_key ?? transcriptKeyFor(ep) }, vtt, info, { jobStatus: 'completed' });
+      await markIfExplicit(env, ep, vtt);
       await run(
         env.DB,
         `UPDATE transcriptions SET status = 'completed', speech_model = ?, word_count = ?, audio_seconds = ?, completed_at = ? WHERE job_id = ?`,

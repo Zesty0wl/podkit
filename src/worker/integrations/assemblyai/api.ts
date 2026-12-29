@@ -22,6 +22,7 @@ import { requireRole, roleAtLeast, type Role } from '../../lib/auth';
 import { all, first, run } from '../../lib/db';
 import { badRequest, conflict, jsonBody, notFound } from '../../lib/http';
 import { logEvent } from '../../lib/events';
+import { markIfExplicit } from '../../lib/explicit';
 import { nowIso } from '../../lib/time';
 import { setSetting } from '../../lib/settings';
 import { getEpisode, mediaUrl, type Episode } from '../../lib/podcast';
@@ -143,6 +144,7 @@ async function storeUpload(env: Env, ep: Episode, text: string, userId: number |
   const info = speakerInfoFromVtt(text, {});
   if (!info.utterance_count) badRequest('That transcript has no captions in it');
   const key = await saveVtt(env, ep, text, info);
+  await markIfExplicit(env, ep, text);
   await logEvent(env.DB, 'transcripts', `Uploaded a transcript for "${ep.title}"`, { userId, data: { key, cues: info.utterance_count } });
   return { ok: true, transcript_key: key, speakers: info, cue_count: info.utterance_count };
 }

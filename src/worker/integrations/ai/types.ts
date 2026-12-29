@@ -57,5 +57,7 @@ export interface AiSettingsDoc {
   assemblyai_api_key?: unknown;
   /** AssemblyAI speech models in priority order. */
   assemblyai_speech_models?: string[];
+  /** Mark an episode explicit when a new transcript has strong language in it. On unless false. */
+  auto_explicit?: boolean;
   [k: string]: unknown;
 }

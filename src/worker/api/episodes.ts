@@ -27,6 +27,7 @@ import {
 import { ArtworkError, storeArtwork } from './core/images';
 import { readUploadedFile } from './core/request';
 import { storeTranscript, toVtt, TranscriptError } from './core/transcripts';
+import { markIfExplicit } from '../lib/explicit';
 import { cleanLine } from './core/text';
 import { mediaSuffix } from '../lib/media-keys';
 
@@ -385,6 +386,7 @@ export const episodesApi = new Hono<AppEnv>()
     const key = freshKey('transcripts/', ep.slug, 'vtt');
     await storeTranscript(c.env.MEDIA, key, vtt);
     await writeEpisode(c.env.DB, ep.id, { transcript_key: key });
+    await markIfExplicit(c.env, ep, vtt);
     if (ep.transcript_key && ep.transcript_key !== key) await deleteUnusedMedia(c.env, [ep.transcript_key], ep.id);
     await logEvent(c.env.DB, 'episodes', `Transcript uploaded for “${ep.title}”`, { userId: c.var.user!.id, data: { episodeId: ep.id } });
     return c.json(await respond(c.env.DB, (await getEpisode(c.env.DB, ep.id))!));

@@ -217,7 +217,7 @@ export const zenApi = new Hono<AppEnv>()
     const red = await redactSecrets(c.env, doc);
     for (const k of KEY_FIELDS) if (!red[k]) red[k] = { set: false, hint: '' };
     return c.json({
-      settings: { ...red, assemblyai_speech_models: (doc.assemblyai_speech_models as string[] | undefined) ?? DEFAULT_SPEECH_MODELS },
+      settings: { ...red, assemblyai_speech_models: (doc.assemblyai_speech_models as string[] | undefined) ?? DEFAULT_SPEECH_MODELS, auto_explicit: doc.auto_explicit !== false },
       providers: Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, { name: p.name, default_model: p.defaultModel }])),
       default_speech_models: DEFAULT_SPEECH_MODELS,
     });
@@ -248,6 +248,10 @@ export const zenApi = new Hono<AppEnv>()
         else delete next.assemblyai_speech_models;
       } else badRequest('assemblyai_speech_models must be a list of model names');
     }
+    if ('auto_explicit' in body) {
+      if (typeof body.auto_explicit !== 'boolean') badRequest('auto_explicit must be true or false');
+      next.auto_explicit = body.auto_explicit as boolean;
+    }
     const changedKeys: string[] = [];
     for (const k of KEY_FIELDS) {
       if (!(k in body)) continue;
@@ -269,7 +273,7 @@ export const zenApi = new Hono<AppEnv>()
     });
     const red = await redactSecrets(c.env, next as Record<string, unknown>);
     for (const k of KEY_FIELDS) if (!red[k]) red[k] = { set: false, hint: '' };
-    return c.json({ ok: true, settings: { ...red, assemblyai_speech_models: next.assemblyai_speech_models ?? DEFAULT_SPEECH_MODELS } });
+    return c.json({ ok: true, settings: { ...red, assemblyai_speech_models: next.assemblyai_speech_models ?? DEFAULT_SPEECH_MODELS, auto_explicit: next.auto_explicit !== false } });
   })
   .post('/settings/test', requireRole('admin'), async (c) => {
     const body = await jsonBody<{ provider?: string; api_key?: string }>(c.req);

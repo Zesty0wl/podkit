@@ -14,6 +14,7 @@ import { all, first, type SqlValue } from '../../lib/db';
 import { mapEpisode, thumbKey, type Episode } from '../../lib/podcast';
 import { nowIso, toIso } from '../../lib/time';
 import { logEvent } from '../../lib/events';
+import { markIfExplicit } from '../../lib/explicit';
 import { cancelJob } from '../../jobs/queue';
 import { cleanNames, PROVIDER_LABEL, startTranscription, TranscriptionError, type Provider } from '../../integrations/assemblyai/local';
 import { speakerInfoFromVtt, UPLOAD_LINK_SECONDS, uploadUrl } from '../../integrations/assemblyai/service';
@@ -58,7 +59,7 @@ const EPISODE_FIELDS: Record<string, JsonSchema> = {
   episode_number: { type: ['integer', 'null'] },
   season_number: { type: ['integer', 'null'] },
   episode_type: { type: 'string', enum: [...EPISODE_TYPES] },
-  explicit: { type: 'boolean' },
+  explicit: { type: 'boolean', description: 'A new transcript with strong language in it turns this on by itself, unless you pass a value' },
   persons: { type: 'array', description: 'Episode guests/crew (Podcasting 2.0). Replaces the existing list.', items: PERSON_ITEM },
   location_name: { type: 'string' },
   soundbites: {
@@ -417,6 +418,8 @@ export const episodeWriteTools: ToolDef[] = [
         const id = await insertEpisode(ctx.db, { ...cols, title: cols.title as string, slug });
         await logEvent(ctx.db, 'episodes', `Created “${cols.title}” over MCP`, { userId: ctx.user.id, data: { episodeId: id } });
 
+        if (args.transcript_vtt && !('explicit' in args)) await markIfExplicit(ctx.env, { id, title: cols.title as string }, String(args.transcript_vtt));
+
         const notes: string[] = [...warnings];
         if (audioUrl) {
           try {
@@ -473,6 +476,7 @@ export const episodeWriteTools: ToolDef[] = [
       }
       if (args.transcript_vtt) Object.assign(cols, await importTranscript(ctx, args.transcript_vtt, slug));
       await saveEpisode(ctx, ep, cols);
+      if (args.transcript_vtt && !('explicit' in args)) await markIfExplicit(ctx.env, { id: ep.id, title: (cols.title as string) ?? ep.title }, String(args.transcript_vtt));
       if (audioUrl) {
         await guard(() => startFetchAudio(ctx.env, { episode_id: ep.id, url: audioUrl }, ctx.user.id));
         notes.push('Audio is downloading in the background. Call get_episode to check audio_import.');

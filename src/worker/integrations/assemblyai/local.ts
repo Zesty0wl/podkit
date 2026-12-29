@@ -16,6 +16,7 @@
 import { all, first, run } from '../../lib/db';
 import { getSetting, patchSetting, setSetting } from '../../lib/settings';
 import { logEvent } from '../../lib/events';
+import { markIfExplicit } from '../../lib/explicit';
 import { nowIso, toIso } from '../../lib/time';
 import { getEpisode, type Episode } from '../../lib/podcast';
 import { cancelJob, startJob } from '../../jobs/queue';
@@ -228,6 +229,7 @@ export async function localComplete(env: Env, jobId: string, claim: string, text
   // The names that came with this transcript, never ones left over from the last.
   const info = { ...speakerInfoFromVtt(fixed.content, {}), speech_model: model };
   const key = await saveVtt(env, ep, fixed.content, info, { jobStatus: 'completed' });
+  await markIfExplicit(env, ep, fixed.content);
   const words = parsed.cues.reduce((n, c) => n + c.text.split(/\s+/).filter(Boolean).length, 0);
   await env.DB.batch([
     env.DB

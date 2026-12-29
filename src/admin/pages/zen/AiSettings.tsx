@@ -19,6 +19,7 @@ import { errorMessage, JobProgress } from './common';
 type ProviderId = 'anthropic' | 'openai';
 const NONE = '__none__';
 type KeyField = 'anthropic_api_key' | 'openai_api_key' | 'assemblyai_api_key';
+type Section = 'ai' | 'transcription' | 'explicit';
 interface KeyState {
   set: boolean;
   hint: string;
@@ -29,6 +30,7 @@ interface SettingsResponse {
     default_model?: string;
     analysis_model?: string;
     assemblyai_speech_models: string[];
+    auto_explicit: boolean;
   } & Record<KeyField, KeyState>;
   providers: Record<ProviderId, { name: string; default_model: string }>;
   default_speech_models: string[];
@@ -352,8 +354,8 @@ export default function AiSettings() {
   const [analysisModel, setAnalysisModel] = useState('');
   const [speechModels, setSpeechModels] = useState('');
   const [keys, setKeys] = useState<Record<KeyField, string>>({ anthropic_api_key: '', openai_api_key: '', assemblyai_api_key: '' });
-  const [saving, setSaving] = useState<'ai' | 'transcription' | null>(null);
-  const [status, setStatus] = useState<{ ok: boolean; msg: string; section: 'ai' | 'transcription' } | null>(null);
+  const [saving, setSaving] = useState<Section | null>(null);
+  const [status, setStatus] = useState<{ ok: boolean; msg: string; section: Section } | null>(null);
   const [confirmEl, confirm] = useConfirm();
   const { refresh } = useSession();
   const models = useApi<{ models: { id: string; name: string }[]; source: string; error?: string; default_model: string }>(`/api/zen/models?provider=${provider}`);
@@ -369,7 +371,7 @@ export default function AiSettings() {
   if (loading && !data) return <Loading />;
   if (error || !data) return <ErrorState error={error} retry={reload} />;
 
-  const save = async (section: 'ai' | 'transcription', patch: Record<string, unknown>) => {
+  const save = async (section: Section, patch: Record<string, unknown>) => {
     setSaving(section);
     setStatus(null);
     try {
@@ -427,7 +429,7 @@ export default function AiSettings() {
   if (analysisModel && !analysisItems[analysisModel]) analysisItems[analysisModel] = analysisModel;
 
   const other: ProviderId = provider === 'anthropic' ? 'openai' : 'anthropic';
-  const statusNote = (section: 'ai' | 'transcription') =>
+  const statusNote = (section: Section) =>
     status?.section === section ? <TestResult ok={status.ok}>{status.msg}</TestResult> : undefined;
 
   return (
@@ -536,6 +538,18 @@ export default function AiSettings() {
       </SettingsGroup>
 
       <LocalTranscription />
+
+      <SettingsGroup title="Explicit language" description="Checks each new transcript, however it was made, for swearing and slurs in English.">
+        <SettingsRow
+          label="Mark episodes explicit automatically"
+          help="Podcast apps ask for sweary episodes to be labelled. This only turns the label on; you can turn it off on the episode."
+        >
+          <span className="flex items-center gap-3">
+            {statusNote('explicit')}
+            <Switch checked={s.auto_explicit} disabled={saving === 'explicit'} onCheckedChange={(v: boolean) => void save('explicit', { auto_explicit: v })} aria-label="Mark episodes explicit automatically" />
+          </span>
+        </SettingsRow>
+      </SettingsGroup>
 
       <GlossaryEditor />
     </SettingsPage>
